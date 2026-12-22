@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>案件ボード</title>
+  <meta name="claude:search" content="イベント案件の進行管理ボード。制作物・発注物・進行・運営・会場の領域ごと、または全体で、スケジュール（ガントチャート）、一覧、誰がボールを持っているかの列表示、タスク、メンバーと役職の5画面を切り替えて見られる。項目とタスクの追加・編集、期限の通知文面、Excel・CSVへの書き出しができ、データは共有されて全員に反映される。タスク管理表、進行表、かんばん風ボードに近い。">
+  <meta name="color-scheme" content="light dark">
+
+  <!-- スタイル -->
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+
+  <!-- ============ ヘッダー ============ -->
+  <header class="site-header">
+    <div class="site-title">
+      <h1 id="board-title">案件ボード</h1>
+      <p class="site-sub">最終更新 <time id="board-updated">-</time></p>
+    </div>
+
+    <div class="site-actions">
+      <!-- ログイン中のユーザー（権限・役職を表示）。段階2で接続 -->
+      <div class="user-chip" id="user-chip" hidden>
+        <span class="user-name" id="user-name"></span>
+        <span class="user-role" id="user-role"></span>
+      </div>
+
+      <button type="button" class="btn" data-action="item-new" id="btn-new" hidden>＋ 項目を追加</button>
+      <button type="button" class="btn ghost" data-action="digest" id="btn-digest" hidden>通知</button>
+
+      <div class="menu" id="export-menu" hidden>
+        <button type="button" class="btn ghost" data-action="export-toggle" aria-haspopup="true" aria-expanded="false">書き出し</button>
+        <div class="menu-list" role="menu" hidden>
+          <button type="button" role="menuitem" data-action="export-xlsx">Excel（.xlsx）</button>
+          <button type="button" role="menuitem" data-action="export-csv-items">CSV：項目一覧</button>
+          <button type="button" role="menuitem" data-action="export-csv-tasks">CSV：タスク一覧</button>
+          <button type="button" role="menuitem" data-action="export-json">JSON（バックアップ）</button>
+        </div>
+      </div>
+
+      <button type="button" class="btn ghost" data-action="users" id="btn-invite" hidden>アクセス</button>
+      <button type="button" class="btn ghost" data-action="settings" id="btn-settings" hidden>設定</button>
+      <button type="button" class="btn ghost" data-action="password" id="btn-pass" hidden>パスワード</button>
+      <button type="button" class="btn ghost" data-action="logout" id="btn-logout" hidden>ログアウト</button>
+    </div>
+  </header>
+
+  <!-- 通知・お知らせ帯（古いデータ、保存失敗など） -->
+  <div id="banner" class="banner" role="status" hidden></div>
+  <div id="mine" class="mine" hidden></div>
+
+  <!-- ============ 領域（案件ボードの中の区分。制作物ボードはこの1つ） ============ -->
+  <nav class="areas" id="areas" aria-label="領域"></nav>
+
+  <!-- ============ タブ ============ -->
+  <nav class="tabs" role="tablist" aria-label="表示の切り替え">
+    <button type="button" role="tab" data-tab="schedule" aria-selected="true">スケジュール</button>
+    <button type="button" role="tab" data-tab="items"    aria-selected="false">一覧・資料</button>
+    <button type="button" role="tab" data-tab="ball"     aria-selected="false">いまのボール</button>
+    <button type="button" role="tab" data-tab="tasks"    aria-selected="false">タスク</button>
+    <button type="button" role="tab" data-tab="members"  aria-selected="false">メンバー・役職</button>
+  </nav>
+
+  <!-- ============ 共通の絞り込み ============ -->
+  <section class="toolbar" aria-label="絞り込み">
+    <label>種類
+      <select id="f-cat"><option value="all">すべて</option></select>
+    </label>
+    <label>担当
+      <select id="f-person"><option value="all">全員</option></select>
+    </label>
+    <label>役職
+      <select id="f-title"><option value="all">すべて</option></select>
+    </label>
+    <label>並び順
+      <select id="f-sort"></select>
+    </label>
+    <label class="check">
+      <input type="checkbox" id="f-showdone"> 完了・取りやめも表示
+    </label>
+    <span class="count" id="f-count" aria-live="polite"></span>
+  </section>
+
+  <!-- 凡例（人ごとの色） -->
+  <ul class="legend" id="legend" aria-label="凡例"></ul>
+
+  <!-- ============ 本文（タブごとに app.js が描画） ============ -->
+  <main id="main" tabindex="-1">
+    <noscript>このページの表示には JavaScript が必要です。</noscript>
+  </main>
+
+  <!-- 詳細・編集・招待ダイアログ（内容は app.js が差し込む） -->
+  <dialog id="dlg" aria-labelledby="dlg-title">
+    <div class="dlg-frame">
+      <header class="dlg-head">
+        <h2 id="dlg-title"></h2>
+        <button type="button" class="btn ghost" data-action="close-dialog" aria-label="閉じる">閉じる</button>
+      </header>
+      <div class="dlg-body" id="dlg-body"></div>
+    </div>
+  </dialog>
+
+  <!-- 一時メッセージ（保存しました、など） -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- ============ スクリプト（読み込み順が大事） ============ -->
+  <!-- 1. コアエンジン：DOMに触れない計算・判定ロジック（GAS側でも共用） -->
+  <script src="config.js"></script>
+  <script src="assets/js/core-engine.js"></script>
+  <!-- 2. サンプルデータ：共有データが空のとき、管理者が「サンプルを入れる」を押した場合にだけ使う -->
+  <script src="assets/js/data.js"></script>
+  <!-- 3. 共有データの読み書き・書き出し・編集画面 -->
+  <script src="assets/js/store.js"></script>
+  <script src="assets/js/export.js"></script>
+  <script src="assets/js/editor.js"></script>
+  <!-- 4. アプリ：描画とイベント -->
+  <script src="assets/js/app.js"></script>
+</body>
+</html>
