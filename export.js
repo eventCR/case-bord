@@ -5,7 +5,7 @@
  */
 (function () {
   "use strict";
-  const XLSX_URL = "assets/vendor/xlsx.core.min.js";
+  const XLSX_URL = "xlsx.core.min.js";
 
   function tables(ctx) {
     const E = ctx.E, P = ctx.P, areas = ctx.BASE.meta.areas;
