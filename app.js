@@ -7,7 +7,7 @@
   const store = window.BoardStore, Editor = window.BoardEditor, Exporter = window.BoardExport;
   // 画面が見るデータ。共有データベースの内容が届くたびに applyData() が中身を入れ替える。
   const BASE = { meta: { title: "案件ボード", updated: "", areas: [], holidays: [] }, people: {}, items: [], events: [], materials: [], access: {} };
-  const state = { loaded: false, empty: false, demo: false, status: "", info: "" };
+  const state = { loaded: false, empty: false, demo: false, status: "", info: "", switching: false };
 
   /* ---------- 小さな道具 ---------- */
   const $ = function (id) { return document.getElementById(id); };
@@ -312,7 +312,7 @@
     const ids = Object.keys(P), admin = isAdmin(), myId = store.state.me.id;
     const rows = ids.map(function (id) {
       const p = P[id];
-      return '<tr><td><i class="dot" style="--c:' + esc(p.color) + '"></i> ' + esc(p.name) + (p.client ? ' <span class="tag">クライアント</span>' : "") + (id === myPersonId() ? ' <span class="tag area">あなた</span>' : "") + "</td><td>" + esc(p.title) + "</td><td>" + esc(p.org) + '</td><td><span class="perm ' + esc(p.perm) + '">' + esc(E.PERMS[p.perm] || "") + '</span></td>' + (admin ? '<td class="c">' + (p.email ? "○" : "－") + "</td>" : "") + '<td class="c num">'
+      return '<tr><td><i class="dot" style="--c:' + esc(p.color) + '"></i> ' + esc(p.name) + (p.client ? ' <span class="tag">クライアント</span>' : "") + (id === myPersonId() ? ' <span class="tag area">あなた</span>' : "") + "</td><td>" + esc(p.title) + "</td><td>" + esc(p.org) + '</td><td><span class="perm ' + esc(p.perm) + '">' + esc(E.PERMS[p.perm] || "") + '</span></td>' + (admin ? '<td class="c">' + (p.login ? esc(p.login) : "－") + '</td><td class="c">' + (p.email ? "○" : "－") + "</td>" : "") + '<td class="c num">'
         + live.filter(function (i) { return i.ball === id; }).length + '</td><td class="c num">' + tasks.filter(function (t) { return t.assignee === id && t.status !== "done"; }).length + "</td>"
         + (admin ? '<td><button type="button" class="btn ghost small" data-action="person-edit" data-id="' + esc(id) + '">編集</button></td>' : "") + "</tr>";
     }).join("");
@@ -331,7 +331,7 @@
     return '<div class="panel"><div class="panel-head"><h2>メンバーと役職</h2><span>'
       + (admin ? '<button type="button" class="btn small" data-action="person-new">＋ メンバーを追加</button> ' : "")
       + (admin ? '<button type="button" class="btn ghost small" data-action="users">アクセスできる人</button>' : "") + '</span></div>'
-      + (ids.length ? '<table class="tbl"><thead><tr><th>名前</th><th>役職</th><th>所属</th><th>想定の権限</th>' + (admin ? '<th class="c">メール</th>' : "") + '<th class="c">ボール</th><th class="c">未完了タスク</th>' + (admin ? "<th></th>" : "") + "</tr></thead><tbody>" + rows + "</tbody></table>" : '<p class="empty">メンバーがまだいません。' + (admin ? "「メンバーを追加」から登録してください。" : "") + "</p>")
+      + (ids.length ? '<table class="tbl"><thead><tr><th>名前</th><th>役職</th><th>所属</th><th>想定の権限</th>' + (admin ? '<th class="c">アカウント</th><th class="c">メール</th>' : "") + '<th class="c">ボール</th><th class="c">未完了タスク</th>' + (admin ? "<th></th>" : "") + "</tr></thead><tbody>" + rows + "</tbody></table>" : '<p class="empty">メンバーがまだいません。' + (admin ? "「メンバーを追加」から登録してください。" : "") + "</p>")
       + '<p class="note">役職は表示と通知の振り分け用です。期限メールは、メールアドレスを入れたメンバーに届きます。実際にできること（権限）と、「あなたの担当」の表示は、「アクセスできる人」でアカウントを作って、担当のメンバーを結びつけると決まります。</p></div>'
       + '<div class="panel"><h2>権限ごとにできること</h2><table class="tbl"><thead><tr><th></th><th class="c">管理者</th><th class="c">編集者</th><th class="c">閲覧者</th><th class="c">担当分のみ</th></tr></thead><tbody>' + matrix + "</tbody></table></div>";
   }
@@ -403,6 +403,7 @@
   function render() {
     const main = $("main");
     document.body.classList.toggle("prelogin", !state.loaded);
+    if (state.switching) { $("main").innerHTML = '<p class="empty" role="status">読み込み中…</p>'; return; }
     if (!state.loaded) {
       if (state.status === "signin") {
         if (!main.querySelector("#login-form")) {
@@ -441,6 +442,28 @@
     }
   }
 
+  function renderProjectMenu() {
+    const box = $("proj-menu"), sp = store.state;
+    const show = state.loaded && sp.mode === "remote";
+    box.hidden = !show;
+    if (!show) return;
+    const list = sp.projects || [], cur = list.find(function (p) { return p.id === sp.project; });
+    $("proj-name").textContent = cur ? cur.name : (isAdmin() ? "案件を作る" : "案件");
+    box.querySelector(".menu-list").innerHTML = list.filter(function (p) { return !p.archived; }).map(function (p) {
+      const on = p.id === sp.project;
+      return '<button type="button" role="menuitem" data-action="project-open" data-id="' + esc(p.id) + '"' + (on ? ' aria-current="true"' : "") + ">" + (on ? "✓ " : "") + esc(p.name) + "</button>";
+    }).join("") + (isAdmin() ? '<hr><button type="button" role="menuitem" data-action="project-new">＋ 新しい案件を作る</button><button type="button" role="menuitem" data-action="projects">案件の管理</button>' : "");
+  }
+  /** 案件を切り替える（読み込み中の表示にしてから、読み直す） */
+  async function switchTo(id) {
+    if (!id || id === store.state.project) return;
+    beginSwitch(); ui.area = "all"; ui.filter.cat = "all"; ui.filter.person = "all";
+    try { await store.switchProject(id); }
+    catch (e) { endSwitch(); toast("案件を開けませんでした：" + (e.message || "")); }
+  }
+  function beginSwitch() { state.switching = true; render(); }
+  function endSwitch() { state.switching = false; render(); }
+
   function renderChrome() {
     $("board-title").textContent = BASE.meta.title;
     document.title = BASE.meta.title;
@@ -450,6 +473,7 @@
     $("user-chip").hidden = !state.loaded || !(me.name || state.demo);
     $("user-name").textContent = state.demo ? "デモ" : (me.name || "ゲスト");
     $("user-role").textContent = state.demo ? "読み取り専用" : (perms.isAdmin ? "管理者" : perms.canWrite ? "編集者" : "閲覧のみ") + (me.scope === "assigned" ? "・担当分のみ" : "");
+    renderProjectMenu();
     $("btn-new").hidden = !canWrite() || state.empty;
     $("btn-settings").hidden = !isAdmin() || state.empty;
     $("btn-digest").hidden = !state.loaded || state.empty;
@@ -506,7 +530,8 @@
     holidays.length = 0;
     (BASE.meta.holidays || []).forEach(function (h) { holidays.push(h); });
     state.loaded = true;
-    state.empty = !!opts.empty;
+    state.empty = !!opts.noProject;
+    state.switching = false;
     state.demo = !!opts.demo;
     if (ui.area !== "all" && !BASE.meta.areas.some(function (a) { return a.id === ui.area; })) ui.area = "all";
     renderChrome();
@@ -530,10 +555,11 @@
     const seg = t.closest("[data-seg]");
     if (seg) { ui.taskBy = seg.dataset.seg; render(); return; }
     const act = t.closest("[data-action]");
-    if (!act && !t.closest("#export-menu")) mainMenu().hidden = true;
+    document.querySelectorAll(".menu .menu-list").forEach(function (l) { if (!l.parentElement.contains(t)) l.hidden = true; });
     if (act) {
       const a = act.dataset.action;
-      if (a === "export-toggle") { const l = mainMenu(); l.hidden = !l.hidden; act.setAttribute("aria-expanded", String(!l.hidden)); return; }
+      if (a === "export-toggle" || a === "proj-toggle") { const l = act.parentElement.querySelector(".menu-list"); l.hidden = !l.hidden; act.setAttribute("aria-expanded", String(!l.hidden)); return; }
+      if (a === "project-open") { document.querySelectorAll(".menu .menu-list").forEach(function (l) { l.hidden = true; }); switchTo(act.dataset.id); return; }
       if (/^export-/.test(a)) { mainMenu().hidden = true; runExport(a.slice(7)); return; }
       if (a === "logout") { store.logout(); return; }
       if (a === "mine-filter") { ui.filter.person = myPersonId() || "all"; fillFilters(); render(); return; }
@@ -589,12 +615,12 @@
   });
 
   $("dlg").addEventListener("close", function () { viewing = null; });
-  document.addEventListener("keydown", function (e) { if (e.key === "Escape") mainMenu().hidden = true; });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") document.querySelectorAll(".menu .menu-list").forEach(function (l) { l.hidden = true; }); });
   window.addEventListener("hashchange", function () { const h = location.hash.slice(1); if (/^(schedule|items|ball|tasks|members)$/.test(h)) { ui.tab = h; render(); } });
 
   Editor.init({
     E: E, BASE: BASE, P: P, store: store, today: today, toast: toast, render: render, openItem: openItem,
-    isAdmin: isAdmin, canWrite: canWrite, allItems: currentItems,
+    isAdmin: isAdmin, canWrite: canWrite, allItems: currentItems, beginSwitch: beginSwitch, endSwitch: endSwitch,
     currentArea: function () { return ui.area; },
     demo: function () { return window.BOARD_DATA; }
   });

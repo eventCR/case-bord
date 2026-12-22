@@ -81,6 +81,11 @@
   }
 
   function onChange(e) {
+    if (e.target.id === "pe-login") {
+      const nm = $("pe-name");
+      if (e.target.value && nm && !nm.value.trim()) nm.value = acctNames[e.target.value] || "";
+      return true;
+    }
     if (e.target.id !== "ie-area") return false;
     const area = ctx.BASE.meta.areas.find(function (a) { return a.id === e.target.value; });
     if (area) $("ie-stages").innerHTML = stageSelects(area, []);
@@ -209,28 +214,35 @@
   }
 
   /* ---------- メンバー（管理者） ---------- */
-  function openPersonEditor(id) {
+  let acctNames = {};
+  async function openPersonEditor(id) {
     if (!guard(true)) return;
     const E = ctx.E;
     const p = id ? ctx.P[id] : null;
+    let accounts = [];
+    if (ctx.store.listUsers) { try { accounts = await ctx.store.listUsers(); } catch (e) { accounts = []; } }
+    acctNames = {};
+    accounts.forEach(function (a) { acctNames[a.login] = a.name; });
+    const taken = Object.keys(ctx.P).filter(function (k) { return k !== id && ctx.P[k].login; }).map(function (k) { return ctx.P[k].login; });
+    const choices = [["", "アカウントなし（クライアントなど、ボードに入らない人）"]].concat(accounts.filter(function (a) { return taken.indexOf(a.login) < 0 && a.active !== false; }).map(function (a) { return [a.login, a.name + "（" + a.login + "）"]; }));
+    if (p && p.login && !choices.some(function (c) { return c[0] === p.login; })) choices.push([p.login, p.login]);
     const html =
-      '<div class="grid2"><label class="field">名前<input id="pe-name" value="' + esc(p ? p.name : "") + '"></label>'
+      (ctx.store.listUsers ? '<label class="field">アカウント（ボードに入る人は、ここから選ぶ）<select id="pe-login">' + opt(choices, p && p.login ? p.login : "") + "</select></label>"
+        + '<p class="note" style="margin:0">アカウントは、「アクセス」で作ります。選ぶと、その人が開いたとき「あなたの担当」が出ます。「担当分のみ」のアカウントは、ここで結びつけた案件の担当だけ見えます。</p>' : "")
+      + '<div class="grid2"><label class="field">名前<input id="pe-name" value="' + esc(p ? p.name : "") + '"></label>'
       + '<label class="field">役職（デザイナー、営業など）<input id="pe-title" value="' + esc(p ? p.title : "") + '"></label></div>'
       + '<div class="grid2"><label class="field">所属<select id="pe-org">' + opt([["自社", "自社"], ["外部", "外部（取引先・施工会社など）"]], p ? p.org : "自社") + "</select></label>"
       + '<label class="field">色<input id="pe-color" type="color" value="' + esc(p ? p.color : "#2f7f79") + '"></label></div>'
-      + '<label class="field">想定の権限（表示用。実際の権限は共有メニューで決まります）<select id="pe-perm">' + opt(Object.keys(E.PERMS).map(function (k) { return [k, E.PERMS[k]]; }), p ? p.perm : "editor") + "</select></label>"
+      + '<label class="field">想定の権限（表示用）<select id="pe-perm">' + opt(Object.keys(E.PERMS).map(function (k) { return [k, E.PERMS[k]]; }), p ? p.perm : "editor") + "</select></label>"
       + '<label class="check"><input id="pe-client" type="checkbox" ' + (p && p.client ? "checked" : "") + '> クライアント（工程が「確認中」のとき、ボールをこの人に自動で渡す）</label>'
       + '<label class="field">メールアドレス（期限メールの宛先）<input id="pe-email" type="email" autocomplete="off" value="' + esc(p && p.email ? p.email : "") + '" placeholder="name@aur.co.jp"></label>'
-      + '<p class="note" style="margin:0">入れると、期限超過・間近のタスクがある日の朝に、メールが届きます。ボードに入るためのアカウントは、別に「アクセス」で作ります。</p>'
+      + '<p class="note" style="margin:0">入れると、期限超過・間近のタスクがある日の朝に、メールが届きます（複数の案件に出ている人にも、1通にまとめて届きます）。</p>'
       + '<label class="check"><input id="pe-nomail" type="checkbox" ' + (p && p.noMail ? "checked" : "") + '> この人には期限メールを送らない</label>'
       + '<p class="err" id="pe-err" hidden></p>'
       + '<div class="row"><button type="button" class="btn" data-action="person-save" data-id="' + esc(id || "") + '">保存</button>'
       + '<button type="button" class="btn ghost" data-action="close-dialog">キャンセル</button>'
       + (p ? '<button type="button" class="btn ghost danger" data-action="person-delete" data-id="' + esc(id) + '">削除</button>' : "") + "</div>";
     openDialog(p ? "メンバーを編集" : "メンバーを追加", html);
-    if (p && p.uid) ctx.store.profiles([p.uid]).then(function (ps) {
-      const el = $("pe-linked"); if (el) el.textContent = "紐づけ済み：" + ((ps[p.uid] && ps[p.uid].name) || "（名前を表示できません）");
-    });
   }
   let searchTimer = null;
   function onInput(e) {
@@ -254,6 +266,7 @@
     if (em && !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(em)) return err("pe-err", "メールアドレスの形式を確認してください");
     if (em) p.email = em;
     if ($("pe-nomail").checked) p.noMail = true;
+    if ($("pe-login") && $("pe-login").value) p.login = $("pe-login").value;
     try { await ctx.store.setPerson(id || ctx.store.newId("p"), p); closeDialog(); ctx.toast("保存しました"); }
     catch (e) { failToast(e); }
   }
@@ -341,7 +354,7 @@
       '<p class="note" style="margin:0">期限超過・3日以内の期限・いまボールを持つ項目を、人ごとにまとめました。コピーしてメールに貼って使えます。</p>'
       + (blocks.length ? blocks.join("") : '<p class="empty">いま通知するものはありません。</p>')
       + (blocks.length ? '<textarea id="dg-all" hidden>' + esc(all.join("\n\n――――――――\n\n")) + '</textarea><div class="row"><button type="button" class="btn" data-action="copy-text" data-target="dg-all">全員分をまとめてコピー</button></div>' : "")
-      + (ctx.isAdmin() && ctx.store.sendDigests ? '<div class="row"><button type="button" class="btn" data-action="send-digests">期限メールを今すぐ送る</button></div>' : "")
+      + (ctx.isAdmin() && ctx.store.sendDigests ? '<div class="row"><button type="button" class="btn" data-action="send-digests">期限メールを今すぐ送る（全案件・1人に1通）</button></div>' : "")
       + '<p class="note">期限超過・3日以内の期限がある人には、毎朝8時にメールが自動で届きます（メールアドレスを登録した人だけ）。</p>');
   }
   async function copyText(targetId) {
@@ -368,25 +381,29 @@
     renderUsers();
   }
   function renderUsers(prefill, notice) {
-    const P = ctx.P;
+    const plist = ctx.store.state.projects || [];
+    const pname = function (id) { const p = plist.find(function (x) { return x.id === id; }); return p ? p.name : "（削除済み）"; };
     const rows = userCache.map(function (u) {
-      return "<tr><td>" + esc(u.login) + "</td><td>" + esc(u.name) + "</td><td>" + esc(ROLE_LABEL[u.role] || u.role) + "</td><td>" + esc(SCOPE_LABEL[u.scope] || u.scope) + "</td><td>" + esc(u.person && P[u.person] ? P[u.person].name : "－")
+      const pj = u.role === "admin" ? "すべて" : (u.projects.length ? u.projects.map(pname).join("、") : "なし");
+      return "<tr><td>" + esc(u.login) + "</td><td>" + esc(u.name) + "</td><td>" + esc(ROLE_LABEL[u.role] || u.role) + "</td><td>" + esc(SCOPE_LABEL[u.scope] || u.scope) + "</td><td>" + esc(pj)
         + "</td><td>" + (u.active ? "有効" : "停止中") + "</td><td>" + esc(u.note) + '</td><td><button type="button" class="btn ghost small" data-action="user-edit" data-login="' + esc(u.login) + '">変更</button> <button type="button" class="btn ghost small danger" data-action="user-delete" data-login="' + esc(u.login) + '">削除</button></td></tr>';
     }).join("");
     const edit = !!prefill;
-    const u = prefill || { role: "editor", scope: "all", active: true };
-    const people = [["", "－（なし）"]].concat(Object.keys(P).map(function (k) { return [k, P[k].name + "（" + P[k].title + "）"]; }));
+    const u = prefill || { role: "editor", scope: "all", active: true, projects: [] };
+    const checks = plist.map(function (p) {
+      return '<label class="check"><input type="checkbox" class="us-proj" value="' + esc(p.id) + '" ' + ((u.projects || []).indexOf(p.id) >= 0 ? "checked" : "") + "> " + esc(p.name) + (p.archived ? "（アーカイブ済み）" : "") + "</label>";
+    }).join("");
     openDialog("アクセスできる人",
       (notice ? '<p class="nextbox" role="status">' + notice + "</p>" : "")
-      + '<p class="note" style="margin:0">ここで作ったアカウントだけが、ボードに入れます。会社の人も、社外のゲストも、同じやり方で作ります。</p>'
-      + (rows ? '<div style="overflow:auto"><table class="tbl"><thead><tr><th>ID</th><th>名前</th><th>権限</th><th>見える範囲</th><th>担当メンバー</th><th>状態</th><th>メモ</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div>" : '<p class="empty">アカウントがありません。</p>')
+      + '<p class="note" style="margin:0">ここで作ったアカウントだけが、ボードに入れます。管理者は、すべての案件に入れます。それ以外の人は、下で選んだ案件だけに入れます。</p>'
+      + (rows ? '<div style="overflow:auto"><table class="tbl"><thead><tr><th>ID</th><th>名前</th><th>権限</th><th>見える範囲</th><th>入れる案件</th><th>状態</th><th>メモ</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div>" : '<p class="empty">アカウントがありません。</p>')
       + "<h4>" + (edit ? "アカウントを変更" : "アカウントを作る") + "</h4>"
       + '<div class="grid2"><label class="field">ログインID（英小文字・数字・ . _ - の3〜32文字）<input id="us-login" autocomplete="off" autocapitalize="none" spellcheck="false" value="' + esc(u.login || "") + '"' + (edit ? " readonly" : "") + "></label>"
       + '<label class="field">表示名<input id="us-name" autocomplete="off" value="' + esc(u.name || "") + '"></label></div>'
       + '<label class="field">パスワード（8文字以上' + (edit ? "。変えるときだけ入力" : "") + ')<span class="inline"><input id="us-pw" autocomplete="new-password" spellcheck="false" value=""><button type="button" class="btn ghost small" data-action="user-gen">自動で作る</button></span></label>'
-      + '<div class="grid2"><label class="field">権限<select id="us-role">' + opt([["viewer", "閲覧者（見るだけ）"], ["editor", "編集者"], ["admin", "管理者"]], u.role) + "</select></label>"
-      + '<label class="field">見える範囲<select id="us-scope">' + opt([["all", "全体"], ["assigned", "担当分のみ（下の担当メンバーの項目だけ）"]], u.scope) + "</select></label></div>"
-      + '<label class="field">担当メンバー（「担当分のみ」や、「あなたの担当」の表示に使う）<select id="us-person">' + opt(people, u.person || "") + "</select></label>"
+      + '<div class="grid2"><label class="field">権限<select id="us-role">' + opt([["viewer", "閲覧者（見るだけ）"], ["editor", "編集者"], ["admin", "管理者（全案件）"]], u.role) + "</select></label>"
+      + '<label class="field">見える範囲<select id="us-scope">' + opt([["all", "全体"], ["assigned", "担当分のみ（案件のメンバーに結びつけた担当だけ）"]], u.scope) + "</select></label></div>"
+      + '<fieldset class="projs"><legend>入れる案件（管理者以外）</legend>' + (checks || '<p class="note" style="margin:0">案件がありません。</p>') + "</fieldset>"
       + '<label class="field">メモ（会社名など）<input id="us-note" value="' + esc(u.note || "") + '"></label>'
       + '<label class="check"><input id="us-active" type="checkbox" ' + (u.active === false ? "" : "checked") + "> 有効（外すと、ログインできなくなる）</label>"
       + '<p class="err" id="us-err" hidden></p>'
@@ -405,8 +422,8 @@
     const exists = userCache.some(function (x) { return x.login === login; });
     if (!exists && pw.length < 8) return err("us-err", "パスワードは8文字以上にしてください");
     if (pw && pw.length < 8) return err("us-err", "パスワードは8文字以上にしてください");
-    if ($("us-scope").value === "assigned" && !$("us-person").value) return err("us-err", "「担当分のみ」にするには、担当メンバーを選んでください");
-    const user = { login: login, name: $("us-name").value.trim() || login, role: $("us-role").value, scope: $("us-scope").value, person: $("us-person").value || null, active: $("us-active").checked, note: $("us-note").value.trim() };
+    const projects = Array.prototype.map.call(document.querySelectorAll(".us-proj:checked"), function (c) { return c.value; });
+    const user = { login: login, name: $("us-name").value.trim() || login, role: $("us-role").value, scope: $("us-scope").value, projects: projects, active: $("us-active").checked, note: $("us-note").value.trim() };
     if (pw) user.password = pw;
     try {
       await ctx.store.setUser(user);
@@ -418,6 +435,58 @@
     if (!guard(true) || !window.confirm(login + " を削除します。この人は入れなくなります。")) return;
     try { await ctx.store.deleteUser(login); userCache = await ctx.store.listUsers(); renderUsers(null, "削除しました。"); }
     catch (e) { failToast(e); }
+  }
+
+  /* ---------- 案件の作成・管理（管理者） ---------- */
+  function openProjectNew() {
+    if (!guard(true)) return;
+    const hasAreas = ctx.BASE.meta.areas.length > 0 && ctx.store.state.project;
+    openDialog("新しい案件を作る",
+      '<label class="field">案件の名前<input id="pj-name" autocomplete="off" placeholder="例：春のフェス2027"></label>'
+      + (hasAreas ? '<label class="check"><input id="pj-copy" type="checkbox" checked> いまの案件の「領域・工程」の設定を引き継ぐ</label>' : "")
+      + '<p class="note" style="margin:0">引き継がない場合は、制作物・発注物・進行・運営・会場の5つの領域で始まります。メンバーと項目は、空で始まります。</p>'
+      + '<p class="err" id="pj-err" hidden></p>'
+      + '<div class="row"><button type="button" class="btn" data-action="project-create">作る</button><button type="button" class="btn ghost" data-action="close-dialog">キャンセル</button></div>');
+    $("pj-name").focus();
+  }
+  async function createProjectFromForm() {
+    if (!guard(true)) return;
+    const name = $("pj-name").value.trim();
+    if (!name) return err("pj-err", "案件の名前を入れてください");
+    if (name.length > 60) return err("pj-err", "案件の名前は60文字までです");
+    const cfg = ctx.store.blankConfig(name);
+    if ($("pj-copy") && $("pj-copy").checked) cfg.meta.areas = JSON.parse(JSON.stringify(ctx.BASE.meta.areas));
+    try { closeDialog(); ctx.beginSwitch(); await ctx.store.createProject(name, cfg); ctx.toast("「" + name + "」を作りました。メンバーを追加してください"); }
+    catch (e) { ctx.endSwitch(); failToast(e); }
+  }
+  function openProjects() {
+    if (!guard(true)) return;
+    const list = ctx.store.state.projects || [];
+    const rows = list.map(function (p) {
+      return '<div class="projrow' + (p.archived ? " arch" : "") + '"><input id="pn-' + esc(p.id) + '" value="' + esc(p.name) + '" aria-label="案件の名前">'
+        + '<button type="button" class="btn ghost small" data-action="project-rename" data-id="' + esc(p.id) + '">名前を変更</button>'
+        + '<button type="button" class="btn ghost small" data-action="project-archive" data-id="' + esc(p.id) + '" data-to="' + (p.archived ? "0" : "1") + '">' + (p.archived ? "戻す" : "アーカイブ") + "</button>"
+        + '<button type="button" class="btn ghost small danger" data-action="project-delete" data-id="' + esc(p.id) + '">削除</button></div>';
+    }).join("");
+    openDialog("案件の管理",
+      '<p class="note" style="margin:0">アーカイブすると、管理者以外のメニューから消えて、編集できなくなります（あとで戻せます）。削除すると、項目・メンバーもすべて消えて、元に戻せません。</p>'
+      + (rows || '<p class="empty">案件がありません。</p>')
+      + '<p class="err" id="pj-err" hidden></p>'
+      + '<div class="row"><button type="button" class="btn" data-action="project-new">＋ 新しい案件を作る</button><button type="button" class="btn ghost" data-action="close-dialog">閉じる</button></div>');
+  }
+  async function renameProject(id) {
+    const name = $("pn-" + id).value.trim();
+    if (!name || name.length > 60) return err("pj-err", "案件の名前は1〜60文字にしてください");
+    try { await ctx.store.updateProject(id, { name: name }); openProjects(); ctx.toast("名前を変えました"); } catch (e) { failToast(e); }
+  }
+  async function archiveProject(id, to) {
+    try { await ctx.store.updateProject(id, { archived: to === "1" }); openProjects(); ctx.toast(to === "1" ? "アーカイブしました" : "戻しました"); } catch (e) { failToast(e); }
+  }
+  async function removeProject(id) {
+    const p = (ctx.store.state.projects || []).find(function (x) { return x.id === id; });
+    if (!p) return;
+    if (!window.confirm("「" + p.name + "」を削除します。項目・メンバーもすべて消えて、元に戻せません。よろしいですか？")) return;
+    try { ctx.beginSwitch(); await ctx.store.deleteProject(id); openProjects(); ctx.toast("削除しました"); } catch (e) { ctx.endSwitch(); failToast(e); }
   }
 
   /* ---------- 自分のパスワードを変える ---------- */
@@ -463,19 +532,21 @@
       + '<p class="note">招待したら、「メンバー」画面でその人を追加し、Claude のアカウントと紐づけると、開いたときに「あなたの担当」が出ます。</p>');
   }
 
-  /* ---------- 最初の画面（データがまだ無いとき） ---------- */
+  /* ---------- 最初の画面（案件がまだ無いとき） ---------- */
   function emptyState() {
-    if (!ctx.isAdmin()) return '<div class="panel" id="start-panel"><h2>まだデータがありません</h2><p class="note">管理者が案件を始めると、ここに表示されます。</p></div>';
-    return '<div class="panel empty-state" id="start-panel"><h2>案件ボードを始める</h2>'
-      + '<p>共有データはまだ空です。どちらかを選んでください。</p>'
-      + '<div class="row"><button type="button" class="btn" data-action="start-blank">空の案件ボードを始める</button>'
-      + '<button type="button" class="btn ghost" data-action="seed-demo">サンプルデータを入れて試す</button></div>'
-      + '<p class="note" id="seed-progress" aria-live="polite">サンプルは架空の内容です。あとから項目を削除できます。</p></div>';
+    if (!ctx.isAdmin()) return '<div class="panel empty-state" id="start-panel"><h2>入れる案件がありません</h2><p class="note">管理者に、案件への参加を頼んでください。参加できると、ここに表示されます。</p></div>';
+    return '<div class="panel empty-state" id="start-panel"><h2>最初の案件を作る</h2>'
+      + '<p>案件の名前を入れてください。あとから、いくつでも追加できます（上のメニュー）。</p>'
+      + '<div class="loginform"><label class="field">案件の名前<input id="sp-name" autocomplete="off" placeholder="例：冬のマルシェ"></label>'
+      + '<button type="button" class="btn" data-action="start-blank">案件を作って始める</button>'
+      + '<button type="button" class="btn ghost" data-action="seed-demo">サンプル案件を入れて試す</button></div>'
+      + '<p class="note" id="seed-progress" aria-live="polite">サンプルは架空の内容です。あとから案件ごと削除できます。</p></div>';
   }
   async function startBlank() {
     if (!guard(true)) return;
-    try { await ctx.store.setConfig(ctx.store.blankConfig()); ctx.toast("始めました。メンバーと項目を追加してください"); }
-    catch (e) { failToast(e); }
+    const name = ($("sp-name") && $("sp-name").value.trim()) || "新しい案件";
+    try { ctx.beginSwitch(); await ctx.store.createProject(name, ctx.store.blankConfig(name)); ctx.toast("始めました。メンバーと項目を追加してください"); }
+    catch (e) { ctx.endSwitch(); failToast(e); }
   }
   async function seedDemo() {
     if (!guard(true)) return;
@@ -522,6 +593,12 @@
       "digest": openDigest,
       "copy-text": function () { copyText(d.target); },
       "share": openShare,
+      "project-new": openProjectNew,
+      "project-create": createProjectFromForm,
+      "projects": openProjects,
+      "project-rename": function () { renameProject(d.id); },
+      "project-archive": function () { archiveProject(d.id, d.to); },
+      "project-delete": function () { removeProject(d.id); },
       "start-blank": startBlank,
       "seed-demo": seedDemo
     };

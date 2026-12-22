@@ -11,12 +11,14 @@
   const state = {
     mode: "connecting",              // connecting | remote | demo
     perms: { canWrite: false, isAdmin: false, isOwner: false },
-    me: { id: null, name: "", role: "", scope: "all", person: null },
+    me: { id: null, name: "", role: "", scope: "all", person: null, projects: [] },
+    projects: [],                    // 開ける案件（{id, name, archived}）
+    project: null,                   // いま開いている案件の ID
     search: false
   };
   const raw = { config: null, people: {}, items: {} };
   let handlers = {}, token = null, version = null, started = false, waiters = [], pollTimer = null, chain = Promise.resolve();
-  const TOKEN_KEY = "board.token";
+  const TOKEN_KEY = "board.token", PROJECT_KEY = "board.project";
 
   const clone = function (o) { return JSON.parse(JSON.stringify(o)); };
   const newId = function (prefix) { return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); };
@@ -46,9 +48,11 @@
         .sort(function (a, b) { return (a.no == null ? 9999 : a.no) - (b.no == null ? 9999 : b.no); })
     };
   }
-  const emit = function () { handlers.onData(assemble(), { empty: !raw.config }); };
+  const emit = function () { handlers.onData(assemble(), { noProject: !state.project }); };
 
   /* ---------- ログイン（ID とパスワード） ---------- */
+  function savedProject() { try { return localStorage.getItem(PROJECT_KEY); } catch (e) { return null; } }
+  function rememberProject(id) { try { if (id) localStorage.setItem(PROJECT_KEY, id); else localStorage.removeItem(PROJECT_KEY); } catch (e) { /* 保存できなくても動く */ } }
   function saveToken(t, keep) {
     try { localStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(TOKEN_KEY); (keep ? localStorage : sessionStorage).setItem(TOKEN_KEY, t); } catch (e) { /* 保存できなくても動く */ }
   }
@@ -98,32 +102,41 @@
   function applyLoad(r) {
     if (r.unchanged) return;
     version = r.version;
+    state.projects = r.projects || state.projects;
+    state.project = r.project || null;
+    rememberProject(state.project);
     raw.config = r.config || null;
     raw.people = r.people || {};
     raw.items = {};
     (r.items || []).forEach(function (it) { raw.items[it.id] = it; });
     state.perms = { isOwner: r.me.role === "admin", isAdmin: r.me.role === "admin", canWrite: r.me.role !== "viewer" };
-    state.me = { id: r.me.id, name: r.me.name, role: r.me.role, scope: r.me.scope, person: r.me.person || null };
+    state.me = { id: r.me.id, name: r.me.name, role: r.me.role, scope: r.me.scope, person: r.myPerson || null, projects: r.me.projects || [] };
     state.mode = "remote";
     emit();
   }
-  async function reload() { applyLoad(await api("load")); }
+  async function reload() { applyLoad(await api("load", { project: state.project })); }
+
+  /** 案件を切り替える */
+  async function switchProject(id) {
+    state.project = id;
+    version = null;
+    applyLoad(await api("load", { project: id }));
+  }
 
   async function start() {
     started = true;
     try {
-      const r = await api("load");
+      const r = await api("load", { project: state.project || savedProject() });
       applyLoad(r);
       if (pollTimer) clearInterval(pollTimer);
       pollTimer = setInterval(async function () {
         if (document.visibilityState !== "visible") return;
-        try { applyLoad(await api("load", { since: version })); handlers.onStatus && handlers.onStatus("ok"); }
+        try { applyLoad(await api("load", { project: state.project, since: version })); handlers.onStatus && handlers.onStatus("ok"); }
         catch (e) { if (e.code === "network") handlers.onStatus && handlers.onStatus("offline"); }
       }, Math.max(10, cfg.pollSeconds || 30) * 1000);
     } catch (e) {
       started = false;
       if (e.code === "auth") { clearToken(); token = null; handlers.onStatus("signin"); }
-      else if (e.code === "network") handlers.onStatus("error", e.message);
       else handlers.onStatus("error", e.message);
     }
   }
@@ -147,19 +160,30 @@
     chain = p;
     return p.catch(async function (e) { try { await reload(); } catch (x) { /* 次の更新で直る */ } throw e; });
   }
-  const setItem = function (item) { const c = clone(item); raw.items[c.id] = c; emit(); return write(function () { return api("setItem", { item: c }); }); };
-  const deleteItem = function (id) { delete raw.items[id]; emit(); return write(function () { return api("deleteItem", { id: id }); }); };
-  const setPerson = function (id, p) { const c = clone(p); raw.people[id] = c; emit(); return write(function () { return api("setPerson", { id: id, person: c }); }); };
-  const deletePerson = function (id) { return write(function () { return api("deletePerson", { id: id }); }).then(reload); };
-  const setConfig = function (cfgObj) { const c = clone(cfgObj); raw.config = c; emit(); return write(function () { return api("setConfig", { config: c }); }); };
+  const setItem = function (item) { const pj = state.project, c = clone(item); raw.items[c.id] = c; emit(); return write(function () { return api("setItem", { project: pj, item: c }); }); };
+  const deleteItem = function (id) { const pj = state.project; delete raw.items[id]; emit(); return write(function () { return api("deleteItem", { project: pj, id: id }); }); };
+  const setPerson = function (id, p) { const pj = state.project, c = clone(p); raw.people[id] = c; emit(); return write(function () { return api("setPerson", { project: pj, id: id, person: c }); }); };
+  const deletePerson = function (id) { const pj = state.project; return write(function () { return api("deletePerson", { project: pj, id: id }); }).then(reload); };
+  const setConfig = function (cfgObj) { const pj = state.project, c = clone(cfgObj); raw.config = c; emit(); return write(function () { return api("setConfig", { project: pj, config: c }); }); };
 
+  /* ---------- 案件（管理者） ---------- */
+  async function createProject(name, config) {
+    const r = await write(function () { return api("createProject", { name: name, config: config }); });
+    await switchProject(r.id);
+    return r.id;
+  }
+  const updateProject = function (id, patch) { return write(function () { return api("updateProject", Object.assign({ id: id }, patch)); }).then(reload); };
+  const deleteProject = function (id) { return write(function () { return api("deleteProject", { id: id }); }).then(function () { if (state.project === id) state.project = null; return reload(); }); };
+
+  /** サンプルの案件を新しく作って、中身を入れる */
   async function seed(demo, onProgress) {
-    onProgress && onProgress(0, 1);
-    await write(function () {
-      return api("bulk", { config: { meta: demo.meta, events: demo.events, materials: demo.materials }, people: demo.people, items: demo.items });
-    });
+    onProgress && onProgress(0, 2);
+    await createProject(demo.meta.title || "サンプル案件", { meta: demo.meta, events: demo.events, materials: demo.materials });
+    onProgress && onProgress(1, 2);
+    const pj = state.project;
+    await write(function () { return api("bulk", { project: pj, config: { meta: demo.meta, events: demo.events, materials: demo.materials }, people: demo.people, items: demo.items }); });
     await reload();
-    onProgress && onProgress(1, 1);
+    onProgress && onProgress(2, 2);
   }
 
   const listUsers = function () { return api("listUsers").then(function (r) { return r.users; }); };
@@ -172,6 +196,7 @@
     setItem: setItem, deleteItem: deleteItem, setPerson: setPerson, deletePerson: deletePerson, setConfig: setConfig,
     seed: seed, searchUsers: async function () { return []; }, profiles: async function () { return {}; },
     listUsers: listUsers, setUser: setUser, deleteUser: deleteUser, sendDigests: sendDigests,
+    switchProject: switchProject, createProject: createProject, updateProject: updateProject, deleteProject: deleteProject,
     login: login, logout: logout, changePassword: changePassword
   };
 })();
