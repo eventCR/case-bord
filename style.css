@@ -354,3 +354,19 @@ fieldset.projs legend { font-size: 12px; font-weight: 700; color: var(--muted); 
 
 /* 案件で使う領域の選択 */
 fieldset.areapick { flex-direction: row; flex-wrap: wrap; gap: 4px 16px; max-height: none; text-align: left; }
+
+/* ---------- 議事録から作成 ---------- */
+.mn-text { width: 100%; font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; }
+.dlg-body h4.mn-h { font-size: 14px; color: var(--ink); margin-top: 10px; }
+.mn-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.mn-card.warn { border-color: var(--soon); }
+.mn-on { font-size: 14px; }
+.mn-warn { margin: 6px 0; padding: 6px 8px 6px 24px; background: var(--soon-soft); color: var(--soon); border-radius: 5px; font-size: 12px; }
+.mn-src { margin: 4px 0 0; }
+.mn-cap { font-size: 12px; font-weight: 700; color: var(--muted); }
+.mn-task { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; }
+.mn-task input, .mn-task select, .mn-file select { font-size: 12px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 5px; padding: 5px 8px; }
+.mn-task .mn-tt { flex: 1 1 200px; min-width: 0; }
+.mn-file { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); padding: 4px 0; }
+.mn-file .check { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.mn-file select { max-width: 260px; }

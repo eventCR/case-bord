@@ -162,6 +162,14 @@
     return p.catch(async function (e) { try { await reload(); } catch (x) { /* 次の更新で直る */ } throw e; });
   }
   const setItem = function (item) { const pj = state.project, c = clone(item); raw.items[c.id] = c; emit(); return write(function () { return api("setItem", { project: pj, item: c }); }); };
+  /** 項目をまとめて保存する。管理者は一括、編集者は1件ずつ（サーバーの権限に合わせる）。 */
+  function saveItems(list, onProgress) {
+    const pj = state.project, items = clone(list);
+    return write(async function () {
+      if (state.perms.isAdmin) { await api("bulk", { project: pj, items: items }); return; }
+      for (let i = 0; i < items.length; i++) { onProgress && onProgress(i + 1); await api("setItem", { project: pj, item: items[i] }); }
+    }).then(reload);
+  }
   const deleteItem = function (id) { const pj = state.project; delete raw.items[id]; emit(); return write(function () { return api("deleteItem", { project: pj, id: id }); }); };
   const setPerson = function (id, p) { const pj = state.project, c = clone(p); raw.people[id] = c; emit(); return write(function () { return api("setPerson", { project: pj, id: id, person: c }); }); };
   const deletePerson = function (id) { const pj = state.project; return write(function () { return api("deletePerson", { project: pj, id: id }); }).then(reload); };
@@ -195,7 +203,7 @@
 
   window.BoardStore = {
     state: state, init: init, newId: newId, blankConfig: blankConfig,
-    setItem: setItem, deleteItem: deleteItem, setPerson: setPerson, deletePerson: deletePerson, setConfig: setConfig,
+    reload: reload, saveItems: saveItems, setItem: setItem, deleteItem: deleteItem, setPerson: setPerson, deletePerson: deletePerson, setConfig: setConfig,
     seed: seed, searchUsers: async function () { return []; }, profiles: async function () { return {}; },
     listUsers: listUsers, setUser: setUser, renameUser: renameUser, deleteUser: deleteUser, sendDigests: sendDigests,
     switchProject: switchProject, createProject: createProject, updateProject: updateProject, deleteProject: deleteProject,

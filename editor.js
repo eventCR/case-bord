@@ -58,6 +58,7 @@
     const ballCur = it.ball === undefined ? "__auto" : (it.ball === null ? "" : it.ball);
     const cats = Array.from(new Set(B.items.map(function (i) { return i.cat; }).filter(Boolean)));
     const fieldsTxt = Object.keys(it.fields || {}).map(function (k) { return k + ": " + it.fields[k]; }).join("\n");
+    const lkTxt = (it.links || []).map(function (l) { return l.label + " | " + l.url; }).join("\n");
     const msTxt = (it.ms || []).map(function (m) { return m[0] + ", " + m[1] + ", " + (E.KINDS[m[2]] || m[2]); }).join("\n");
     const html =
       '<div class="grid2"><label class="field">領域<select id="ie-area" ' + (ex ? "disabled" : "") + ">" + opt(B.meta.areas.map(function (a) { return [a.id, a.name]; }), area.id) + "</select></label>"
@@ -72,6 +73,7 @@
       + '<label class="field">待ちの理由（任意）<input id="ie-wait" value="' + esc(it.wait || "") + '"></label></div>'
       + '<label class="field">サイズ（任意）<input id="ie-size" value="' + esc(it.size || "") + '"></label>'
       + '<label class="field">補足項目（1行に1つ「名前: 内容」。発注先・数量・金額など）<textarea id="ie-fields" rows="3" spellcheck="false">' + esc(fieldsTxt) + "</textarea></label>"
+      + '<label class="field">資料リンク（1行に1つ「名前 | https://…」）<textarea id="ie-links" rows="2" spellcheck="false">' + esc(lkTxt) + "</textarea></label>"
       + '<label class="field">メモ<textarea id="ie-note" rows="3">' + esc(it.note || "") + "</textarea></label>"
       + '<label class="field">日程（1行に1つ「名前, 2026-12-24, 種類」。種類：仕様提供／提案／お戻し／作成／入稿／発注／締切／納品）<textarea id="ie-ms" rows="6" spellcheck="false">' + esc(msTxt) + "</textarea></label>"
       + '<p class="err" id="ie-err" hidden></p>'
@@ -114,6 +116,17 @@
     return o;
   }
 
+  function parseLinks(text) {
+    const out = [], lines = text.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      if (!lines[i].trim()) continue;
+      const m = /^(.*?)[\s|]*(https:\/\/\S+)\s*$/.exec(lines[i]);
+      if (!m) return { error: "資料リンクの" + (i + 1) + "行目を直してください。例：入稿データ | https://…" };
+      out.push({ label: m[1].trim() || "ファイル", url: m[2] });
+    }
+    return { value: out };
+  }
+
   async function saveItemFromForm(id) {
     if (!guard(false)) return;
     const B = ctx.BASE;
@@ -122,6 +135,8 @@
     if (!name) return err("ie-err", "名前を入れてください");
     const ms = parseMs($("ie-ms").value);
     if (ms.error) return err("ie-err", ms.error);
+    const links = parseLinks($("ie-links").value);
+    if (links.error) return err("ie-err", links.error);
     const area = B.meta.areas.find(function (a) { return a.id === $("ie-area").value; });
     const item = ex ? clone(ex) : { id: ctx.store.newId("i"), tasks: [] };
     item.area = area.id;
@@ -143,6 +158,7 @@
     const nt = $("ie-nt").value.trim(), nd = $("ie-nd").value;
     item.next = nt || nd ? { text: nt, due: nd || null } : null;
     item.ms = ms.value;
+    if (links.value.length) item.links = links.value; else delete item.links;
     try { await ctx.store.setItem(item); closeDialog(); ctx.toast("保存しました"); }
     catch (e) { failToast(e); }
   }
@@ -644,6 +660,7 @@
   }
 
   window.BoardEditor = {
+    ui: { openDialog: openDialog, closeDialog: closeDialog, err: err, guard: guard, opt: opt, parseMs: parseMs }, // minutes.js が使う
     init: init, handle: handle, onChange: onChange, onInput: onInput,
     setTaskStatus: setTaskStatus, setBall: setBall, emptyState: emptyState,
     openItemEditor: openItemEditor, openPersonEditor: openPersonEditor, openDigest: openDigest

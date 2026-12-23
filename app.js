@@ -49,6 +49,12 @@
     return k.length ? '<div class="fields">' + k.map(function (n) { return "<span><b>" + esc(n) + "：</b>" + esc(it.fields[n]) + "</span>"; }).join("") + "</div>" : "";
   };
 
+  /** 資料リンク（https のみ） */
+  const linksRow = function (it) {
+    const l = (Array.isArray(it.links) ? it.links : []).filter(function (x) { return x && /^https:\/\//.test(x.url); });
+    return l.length ? '<div class="fields"><b>資料：</b>' + l.map(function (x) { return '<a href="' + esc(x.url) + '" target="_blank" rel="noopener noreferrer">' + esc(x.label || "ファイル") + "</a>"; }).join("") + "</div>" : "";
+  };
+
   /* ---------- 共通の断片 ---------- */
   const noTag = function (it) { return it.no ? '<span class="no">No.' + it.no + "</span>" : ""; };
   const ballBadge = function (id) {
@@ -96,6 +102,7 @@
       + (it.next ? '<div class="nextbox"><b>次：</b>' + esc(it.next.text) + " " + dueChip(it.due, "期限 ") + (it.wait ? '<br><span class="note">' + esc(it.wait) + "</span>" : "") + "</div>" : "")
       + (it.size ? '<div class="sizebox"><b>サイズ：</b>' + esc(it.size) + "</div>" : "")
       + fieldsRow(it)
+      + linksRow(it)
       + progressBar(it)
       + datesRow(it)
       + '<div class="more"><button type="button" class="btn ghost small" data-open="' + esc(it.id) + '">詳細・タスク</button>' + (canWrite() ? '<button type="button" class="btn ghost small" data-action="item-edit" data-id="' + esc(it.id) + '">編集</button>' : "") + '</div>'
@@ -354,6 +361,7 @@
       + (it.next ? '<div class="nextbox"><b>次：</b>' + esc(it.next.text) + " " + dueChip(it.due, "期限 ") + (it.wait ? '<br><span class="note">' + esc(it.wait) + "</span>" : "") + "</div>" : "")
       + (it.size ? '<div class="sizebox"><b>サイズ：</b>' + esc(it.size) + "</div>" : "")
       + fieldsRow(it)
+      + linksRow(it)
       + '<label class="field">ボールの持ち主<select data-ballsel="' + esc(it.id) + '"' + (cw ? "" : " disabled") + ">" + opts + "</select></label>"
       + "<h4>タスク</h4>" + tasks
       + (cw ? '<div class="row"><button type="button" class="btn ghost small" data-action="task-new" data-item="' + esc(it.id) + '">＋ タスクを追加</button></div>' : "")
@@ -476,6 +484,7 @@
     renderProjectMenu();
     $("btn-new").hidden = !canWrite() || state.empty;
     $("btn-settings").hidden = !isAdmin() || state.empty;
+    $("btn-minutes").hidden = !canWrite() || state.empty || store.state.me.scope === "assigned"; // 「担当分のみ」の人は、項目を足せない
     $("btn-digest").hidden = !state.loaded || state.empty;
     $("btn-invite").hidden = !isAdmin();
     $("btn-logout").hidden = !state.loaded || state.demo;
@@ -618,12 +627,14 @@
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") document.querySelectorAll(".menu .menu-list").forEach(function (l) { l.hidden = true; }); });
   window.addEventListener("hashchange", function () { const h = location.hash.slice(1); if (/^(schedule|items|ball|tasks|members)$/.test(h)) { ui.tab = h; render(); } });
 
-  Editor.init({
+  const ctx = {
     E: E, BASE: BASE, P: P, store: store, today: today, toast: toast, render: render, openItem: openItem,
     isAdmin: isAdmin, canWrite: canWrite, allItems: currentItems, beginSwitch: beginSwitch, endSwitch: endSwitch,
     currentArea: function () { return ui.area; },
     demo: function () { return window.BOARD_DATA; }
-  });
+  };
+  Editor.init(ctx);
+  window.BoardMinutes.init(ctx, Editor.ui);
 
   renderChrome();
   render();
