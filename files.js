@@ -158,7 +158,7 @@
   });
 
   window.BoardFiles = {
-    init: init, send: send, sendAll: sendAll, problem: problem, sizeText: sizeText, hydrate: hydrate,
+    init: init, readBase64: readBase64, send: send, sendAll: sendAll, problem: problem, sizeText: sizeText, hydrate: hydrate,
     itemSection: itemSection, materialSection: materialSection, minutesSection: minutesSection, refreshMinutes: refreshMinutes, count: count, materialCount: materialCount
   };
 })();

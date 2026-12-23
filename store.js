@@ -69,6 +69,7 @@
     if (res && /^不明な操作/.test(res.message || "")) res.message = "Apps Script が古い版のままです。Code.gs を貼り替えて、「デプロイを管理」から新バージョンでデプロイしてください。";
     const err = new Error((res && res.message) || "エラーが起きました");
     err.code = (res && res.code) || "error";
+    if (res && Array.isArray(res.words)) err.words = res.words;
     throw err;
   }
 
@@ -113,6 +114,7 @@
     (r.items || []).forEach(function (it) { raw.items[it.id] = it; });
     state.perms = { isOwner: r.me.role === "admin", isAdmin: r.me.role === "admin", canWrite: r.me.role !== "viewer" };
     state.me = { id: r.me.id, name: r.me.name, role: r.me.role, scope: r.me.scope, person: r.myPerson || null, projects: r.me.projects || [] };
+    state.ai = !!r.ai;                 // サーバーに Gemini のキーがあるか
     state.mode = "remote";
     emit();
   }
@@ -173,6 +175,7 @@
   }
   /* ファイル：送る・読む・消す。中身はサーバーがドライブに保存し、ログインした人にだけ返す。 */
   const uploadFile = function (f) { const pj = state.project; return write(function () { return api("uploadFile", Object.assign({ project: pj }, f)); }); };
+  const askGemini = function (head, body) { return api("askGemini", { project: state.project, head: head, body: body }).then(function (r) { return r.text; }); };
   const getFile = function (id) { return api("getFile", { project: state.project, id: id }); };
   const getThumbs = function (ids) { return api("getThumbs", { project: state.project, ids: ids }).then(function (r) { return r.thumbs; }); };
   const deleteFile = function (id) { const pj = state.project; return write(function () { return api("deleteFile", { project: pj, id: id }); }).then(reload); };
@@ -209,7 +212,7 @@
 
   window.BoardStore = {
     state: state, init: init, newId: newId, blankConfig: blankConfig,
-    uploadFile: uploadFile, getFile: getFile, getThumbs: getThumbs, deleteFile: deleteFile,
+    askGemini: askGemini, uploadFile: uploadFile, getFile: getFile, getThumbs: getThumbs, deleteFile: deleteFile,
     reload: reload, saveItems: saveItems, setItem: setItem, deleteItem: deleteItem, setPerson: setPerson, deletePerson: deletePerson, setConfig: setConfig,
     seed: seed, searchUsers: async function () { return []; }, profiles: async function () { return {}; },
     listUsers: listUsers, setUser: setUser, renameUser: renameUser, deleteUser: deleteUser, sendDigests: sendDigests,

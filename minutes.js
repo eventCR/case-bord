@@ -1,14 +1,16 @@
 /*
  * minutes.js — 議事録から作成。
- * Gemini に渡す指示文を作り、Gemini の答え（JSON）を貼り付けて、確認してから一括で登録する。
+ * 名前・社名・連絡先は、記号に置き換えてから渡す（mask.js）。画像・PDF は渡さない。
+ * サーバーに Gemini のキーがあれば、議事録を自動で渡して確認画面に進む。なければ、指示文をコピーして手で貼り付ける。
+ * どちらも、確認してから一括で登録する。
  * 選んだファイル（または URL の一覧）は、項目名と照らして当てこみ、登録のときにアップロードする。
  * 議事録そのもの（文章・画像など）も、ドライブに保存できる。
- * このページから Gemini や Google ドライブへは繋がない。登録は、確認画面でチェックしたものだけ。
+ * このページから Gemini や Google ドライブへ、直接は繋がない（サーバーを通す）。登録は、確認画面でチェックしたものだけ。
  */
 (function () {
   "use strict";
   let ctx = null, ui = null;
-  const EMPTY = function () { return { answer: "", files: "", src: "", srcId: null, srcSaved: "", srcFiles: [], newFiles: [] }; };
+  const EMPTY = function () { return { answer: "", files: "", src: "", srcId: null, srcSaved: "", srcFiles: [], newFiles: [], step: 1, accounts: null, people: [], orgs: [], ignore: [] }; };
   let text = EMPTY();                     // 貼り付けた内容と選んだファイル（登録が終わるまで残す）。srcFiles・newFiles は { id, file, saved }
   let draft = null;                       // 確認中の内容 { project, cards, files }
   let busy = false, project = null;
@@ -26,7 +28,7 @@
 
   /* ---------- Gemini に渡す指示文 ---------- */
   function prompt() {
-    const B = ctx.BASE, E = ctx.E, P = ctx.P;
+    const B = ctx.BASE, E = ctx.E;
     const today = E.toIso(ctx.today) + "（" + "日月火水木金土"[E.weekday(ctx.today)] + "）";
     const L = [
       "あなたは、イベント案件の進行管理の担当です。最後に渡す議事録から、進行管理表に登録する内容を抜き出し、下の形式の JSON だけを出力してください。",
@@ -36,7 +38,7 @@
       "- 1つの制作物・発注物・手配ごとに、1つの項目にまとめる。細かい作業は、その項目の tasks に入れる。",
       "- 「登録済みの項目」に同じものがあれば、existing にその行の「No.」と名前をそのまま書く。なければ null にする。",
       "- area は「領域」の名前から選ぶ。迷うときは一番近いものを選び、理由を unsure に書く。",
-      "- 担当者の名前は「メンバー」の表記に合わせる。いない人は、議事録の表記のまま書く。",
+      "- 人の名前・会社名・連絡先は、PSN01・ORG01・CNT01 のような記号に置き換えてある。記号は変えず、そのまま書く。元の名前を推測しない。",
       "- 日付は YYYY-MM-DD にする。年がなければ、議事録の開催日（分からなければ今日）に一番近い、これから来る日付にする。",
       "- 「来週の金曜」のような書き方は日付に直し、unsure に元の表現を書く。「月末ごろ」「なるべく早く」など、日付が決まらないものは null にして、unsure に元の表現を書く。",
       "- 決定していない案、すでに終わった話、雑談は入れない。",
@@ -51,10 +53,10 @@
           name: "項目の名前",
           area: "領域の名前",
           cat: "種類（備品・台本など。なければ null）",
-          ball: "いま対応する番の人の名前（はっきり書かれているときだけ。なければ null）",
+          ball: "いま対応する番の人の記号（はっきり書かれているときだけ。なければ null）",
           next: { text: "次にやること", due: "YYYY-MM-DD または null" },
           schedule: [{ label: "日程の名前", date: "YYYY-MM-DD", kind: "日程の種類" }],
-          tasks: [{ title: "作業の内容", assignee: "名前 または null", due: "YYYY-MM-DD または null" }],
+          tasks: [{ title: "作業の内容", assignee: "PSN01 のような記号 または null", due: "YYYY-MM-DD または null" }],
           note: "残しておくべき決定事項や条件（なければ null）",
           source: "根拠になった議事録の文",
           unsure: ["人が確認したほうがよい点"]
@@ -66,23 +68,45 @@
       Object.keys(E.KINDS).map(function (k) { return E.KINDS[k]; }).join("、"),
       "",
       "# 今日",
-      today,
-      "",
-      "# 案件",
-      B.meta.title
+      today
     ];
-    if (B.events.length) L.push("本番：" + B.events.map(function (e) { return e.label + "（" + e.start + (e.end !== e.start ? "〜" + e.end : "") + "）"; }).join("、"));
-    L.push("", "# 領域", B.meta.areas.map(function (a) { return a.name; }).join("、"), "", "# メンバー");
-    const pk = Object.keys(P);
-    L.push(pk.length ? pk.map(function (k) { return "- " + P[k].name + (P[k].title ? "（" + P[k].title + "）" : ""); }).join("\n") : "（まだ登録がありません）");
-    L.push("", "# 登録済みの項目");
-    const list = ctx.allItems().filter(function (i) { return !i.cancelled; });
-    L.push(list.length ? list.map(function (i) {
-      const a = B.meta.areas.find(function (x) { return x.id === i.area; });
-      return "- " + (i.no == null ? "" : "No." + i.no + " ") + i.name + "［" + (a ? a.name : "") + "］";
-    }).join("\n") : "（まだありません）");
-    L.push("", "# 議事録（この下に貼り付けるか、ファイルを添付してください）", "");
+    if (B.events.length) L.push("本番：" + B.events.map(function (e) { return e.start + (e.end !== e.start ? "〜" + e.end : ""); }).join("、")); // 本番の名前は送らない
+    L.push("", "# 領域", B.meta.areas.map(function (a) { return a.name; }).join("、"), "");
     return L.join("\n");
+  }
+  /** 登録済みの項目の一覧（名前を伏せてから送る） */
+  function itemList() {
+    const list = ctx.allItems().filter(function (i) { return !i.cancelled; });
+    return list.length ? list.map(function (i) {
+      const a = ctx.BASE.meta.areas.find(function (x) { return x.id === i.area; });
+      return "- " + (i.no == null ? "" : "No." + i.no + " ") + i.name + "［" + (a ? a.name : "") + "］";
+    }).join("\n") : "（まだありません）";
+  }
+
+  /* ---------- 名前・社名を伏せる ---------- */
+  const Mask = window.BoardMask;
+  const notOrg = function (w) { return /(部|課|係|長|担当)$|^(営業|制作|運営|進行|会場|デザイン|施工|兼任)$/.test(w); };
+  function dict() {
+    const P = ctx.P, people = [], orgs = [], linked = {}, byName = {};
+    Object.keys(P).forEach(function (k) {
+      people.push({ id: k, name: P[k].name, login: P[k].login });
+      if (P[k].login) linked[P[k].login] = 1;
+      byName[norm(P[k].name)] = 1;
+      const n = String(P[k].name).normalize("NFKC"), re = /\(([^)]+)\)/g; let m;
+      while ((m = re.exec(n))) if (!notOrg(m[1])) orgs.push(m[1]);
+      if (P[k].org && !notOrg(P[k].org)) orgs.push(P[k].org);
+    });
+    (text.accounts || []).forEach(function (u) { if (!linked[u.login] && !byName[norm(u.name)]) people.push({ id: "u:" + u.login, name: u.name, login: u.login }); });
+    items().forEach(function (i) {
+      Object.keys(i.fields || {}).forEach(function (k) { const v = String(i.fields[k]).trim(); if (/発注先|会社|業者|取引先|クライアント|仕入|施工|印刷所|社名|客先|先方/.test(k) && v.length >= 2 && v.length <= 30) orgs.push(v); });
+    });
+    return Mask.dictionary({ people: people, extraPeople: text.people, orgs: orgs.concat(ctx.BASE.meta.hide || [], text.orgs) });
+  }
+  const NOW_ITEMS = "# 登録済みの項目", NOW_MIN = "# 議事録";
+  /** 送る文章。head は決まった指示、list と src は伏せたあとの項目名と議事録 */
+  function outgoing() {
+    const d = dict(), list = Mask.apply(itemList(), d), src = Mask.apply(text.src.trim(), d);
+    return { head: prompt(), list: list, src: src, body: NOW_ITEMS + "\n" + list + "\n\n" + NOW_MIN + "\n" + src };
   }
 
   /* ---------- 貼り付けた内容を読む ---------- */
@@ -90,7 +114,7 @@
   function parseAnswer(src) {
     const s = src.replace(/[\u200b\ufeff]/g, "").replace(/\u00a0/g, " ");
     const starts = [s.indexOf("{"), s.indexOf("[")].filter(function (n) { return n >= 0; });
-    if (!starts.length) throw new Error("JSON が見つかりません。Gemini の答えを、最初から最後まで貼り付けてください。");
+    if (!starts.length) throw new Error("答えの中に、登録用のデータが見つかりません。Gemini の答えをまるごと使うか、もう一度出してもらってください。");
     const from = Math.min.apply(null, starts), to = Math.max(s.lastIndexOf("}"), s.lastIndexOf("]"));
     const body = s.slice(from, to + 1);
     let o;
@@ -100,7 +124,7 @@
       catch (e2) { throw new Error("読み取れませんでした。答えが途中で切れていないか確認してください。切れているときは、Gemini に「JSON を最初から全部出して」と頼んでください。"); }
     }
     const list = Array.isArray(o) ? o : o && Array.isArray(o.items) ? o.items : null;
-    if (!list) throw new Error("形式が違います。「指示文をコピー」の内容を Gemini に渡して、もう一度出してもらってください。");
+    if (!list) throw new Error("形式が違います。「指示文と議事録をコピー」でコピーした内容を Gemini に渡して、もう一度出してもらってください。");
     const good = list.filter(function (x) { return x && typeof x === "object" && !Array.isArray(x); });
     if (good.length > 200) throw new Error("項目が多すぎます（200件まで）。議事録を分けてください。");
     return good;
@@ -124,8 +148,10 @@
     return part.length === 1 ? part[0] : null;
   }
 
-  function toCard(x) {
-    const E = ctx.E, areas = ctx.BASE.meta.areas, warn = [];
+  function toCard(x, i, all, d) {
+    const E = ctx.E, areas = ctx.BASE.meta.areas, warn = [], lost = Mask.unknown(x);
+    if (lost.length) warn.push("元に戻せない記号があります：" + lost.join("、"));
+    x = Mask.deep(x, ["assignee", "ball", "existing"]);
     const date = function (v, what) {
       if (blank(v)) return "";
       const d = isoDate(v);
@@ -134,6 +160,12 @@
     };
     const person = function (v, what) {
       if (blank(v)) return "";
+      const tk = Mask.person(v);
+      if (tk) {
+        if (tk.ids.length === 1 && ctx.P[tk.ids[0]]) return tk.ids[0];
+        warn.push(what + "「" + str(tk.label, 40) + "」" + (tk.ids.length > 1 ? "に当てはまる人が、複数います。選んでください" : /^u:/.test(tk.ids[0] || "") ? "は、この案件のメンバーに入っていません" : "は、メンバーから1人に決められませんでした"));
+        return "";
+      }
       const p = findPerson(v);
       if (!p) warn.push(what + "「" + str(v, 40) + "」は、メンバーから1人に決められませんでした");
       return p || "";
@@ -142,10 +174,10 @@
     let target = "";
     if (exRaw) {
       const m = /^No\.?\s*([\d.]+)\s*(.*)$/i.exec(exRaw.normalize("NFKC")), nm = norm((m ? m[2] : exRaw).replace(/[［\[].*$/, ""));
-      let hit = items().filter(function (i) { return norm(i.name) === nm; });
+      let hit = items().filter(function (i) { return norm(i.name) === nm || norm(Mask.apply(i.name, d)) === nm; }); // 伏せた名前どうしで比べる
       if (hit.length > 1 && m) hit = hit.filter(function (i) { return Number(i.no) === Number(m[1]); });
       if (hit.length === 1) target = hit[0].id;
-      else warn.push("登録済みの「" + exRaw + "」が見つかりませんでした。登録先を確認してください");
+      else warn.push("登録済みの「" + Mask.restore(exRaw) + "」が見つかりませんでした。登録先を確認してください");
     } else {
       const same = items().filter(function (i) { return norm(i.name) === norm(name); });
       if (same.length === 1) target = same[0].id;
@@ -217,34 +249,138 @@
     if (!ctx.BASE.meta.areas.length) { ctx.toast("先に「設定」で、使う領域を選んでください"); return; }
     if (draft && draft.project === ctx.store.state.project) { renderReview(); return; }
     if (project !== ctx.store.state.project) { draft = null; text = EMPTY(); project = ctx.store.state.project; }
-    renderPaste();
+    Mask.load(project);
+    if (text.step === 2) renderSend(); else renderPaste();
   }
-  const keepPaste = function () { text.answer = $("mn-answer").value; text.files = $("mn-files").value; text.src = $("mn-src").value; };
+  const keepPaste = function () {
+    if ($("mn-answer")) text.answer = $("mn-answer").value;
+    if ($("mn-files")) text.files = $("mn-files").value;
+    if ($("mn-src")) text.src = $("mn-src").value;
+  };
   const picked = function (list, kind) {
     return list.map(function (x) {
       return '<span class="mn-pick">' + esc(x.file.name) + ' <span class="note">' + window.BoardFiles.sizeText(x.file.size) + (x.saved ? "・保存済み" : "") + '</span><button type="button" class="btn ghost small" data-min="unpick" data-kind="' + kind + '" data-id="' + esc(x.id) + '" aria-label="' + esc(x.file.name) + ' を外す">外す</button></span>';
     }).join("");
   };
   function renderPaste() {
+    text.step = 1;
     ui.openDialog("議事録から作成",
-      '<p class="note" style="margin:0">Gemini で議事録を整理して、結果をここに貼り付けます。次の画面で確認するまで、何も登録されません。</p>'
-      + "<h4>1. Gemini に渡す</h4>"
-      + '<p style="margin:0">議事録を入れて「指示文をコピー」を押し、Gemini に貼り付けて送ります。指示文には、この案件のメンバー名と項目名も入ります。</p>'
-      + '<label class="field">議事録の文章<textarea id="mn-src" rows="4">' + esc(text.src) + "</textarea></label>"
-      + '<label class="field">議事録の画像・ファイル（文章のファイルは、上の欄に読み込みます）<input type="file" multiple class="mn-pickfile" data-kind="srcFiles"></label>'
+      '<p class="note" style="margin:0">議事録を Gemini が整理して、確認画面に並べます。確認するまで、何も登録されません。</p>'
+      + '<label class="field">議事録の文章<textarea id="mn-src" rows="7" placeholder="ここに議事録を貼り付け">' + esc(text.src) + "</textarea></label>"
+      + '<label class="field">議事録のファイル（Word・文章のファイルは、上の欄に読み込みます）<input type="file" multiple class="mn-pickfile" data-kind="srcFiles"></label>'
       + '<div id="mn-srcFiles">' + picked(text.srcFiles, "srcFiles") + "</div>"
-      + (text.srcFiles.length ? '<p class="note" style="margin:0">画像・PDF・Word は、Gemini の画面でも同じファイルを添付してください。</p>' : "")
-      + '<div class="row" style="margin-top:0"><button type="button" class="btn" data-min="copy">指示文をコピー</button><button type="button" class="btn ghost" data-min="keep">議事録だけ保存</button></div>'
-      + '<details><summary class="note">指示文を見る</summary><textarea id="mn-prompt" class="mn-text" rows="8" readonly>' + esc(prompt()) + "</textarea></details>"
-      + '<label class="field">2. Gemini の答えを貼り付ける<textarea id="mn-answer" rows="7" spellcheck="false" placeholder="{ &quot;items&quot;: [ … ] }">' + esc(text.answer) + "</textarea></label>"
-      + '<label class="field">3. 項目に付ける画像・ファイル（なくてもよい。1つ 10MB まで）<input type="file" multiple class="mn-pickfile" data-kind="newFiles"></label>'
+      + (text.srcFiles.length ? '<p class="note" style="margin:0">画像・PDF は保存だけします。中の名前を伏せられないので、Gemini には送りません。</p>' : "")
+      + '<label class="field">項目に付ける画像・ファイル（なくてもよい。1つ 10MB まで）<input type="file" multiple class="mn-pickfile" data-kind="newFiles"></label>'
       + '<div id="mn-newFiles">' + picked(text.newFiles, "newFiles") + "</div>"
       + '<details' + (text.files ? " open" : "") + '><summary class="note">URL で付ける</summary><label class="field">1行に1つ「ファイル名 URL」<textarea id="mn-files" rows="4" spellcheck="false" placeholder="のれん_入稿データ.pdf https://drive.google.com/…">' + esc(text.files) + "</textarea></label></details>"
       + '<p class="note" style="margin:0">ファイル名に項目の名前が入っていると、付ける項目を自動で選びます。議事録とファイルは、登録するときに保存されます。</p>'
       + '<p class="err" id="mn-err" role="alert" hidden></p>'
-      + '<div id="mn-saved">' + window.BoardFiles.minutesSection() + "</div>"
-      + '<div class="row"><button type="button" class="btn" data-min="review">確認画面へ</button><button type="button" class="btn ghost" data-action="close-dialog">閉じる</button></div>');
+      + '<div class="row"><button type="button" class="btn" data-min="next" id="mn-next">次へ（名前・社名を伏せる）</button><button type="button" class="btn ghost" data-min="keep">議事録だけ保存</button><button type="button" class="btn ghost" data-action="close-dialog">閉じる</button></div>'
+      + '<div id="mn-saved">' + window.BoardFiles.minutesSection() + "</div>");
     window.BoardFiles.hydrate();
+  }
+
+  /* ---------- 画面1の次：名前・社名を伏せて、送る文章を確かめる ---------- */
+  async function toSend(btn) {
+    keepPaste();
+    if (!text.src.trim()) {
+      if (text.newFiles.length || text.files.trim()) { text.answer = ""; const bad = build(); if (bad) return ui.err("mn-err", bad); return renderReview(); } // ファイルを付けるだけ
+      return ui.err("mn-err", text.srcFiles.length ? "画像・PDF は Gemini に送らないので、議事録の文章も貼り付けてください。保存だけなら「議事録だけ保存」を押してください" : "議事録の文章を貼り付けるか、ファイルを選んでください");
+    }
+    if (ctx.isAdmin() && !text.accounts) { // 「アクセス」に登録した人の名前も伏せる
+      btn.disabled = true;
+      try { text.accounts = await ctx.store.listUsers(); }
+      catch (e) { btn.disabled = false; return ui.err("mn-err", "アカウントの一覧を読めませんでした：" + (e.message || "") + "。もう一度押してください"); }
+      if (!btn.isConnected) return;
+    }
+    renderSend();
+  }
+  /** 伏せた文章を、記号と「残っていそうなもの」に色を付けて出す */
+  function paint(t, sus) {
+    const words = sus.map(function (x) { return x.word; }).sort(function (a, b) { return b.length - a.length; }).map(function (w) { return w.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&"); });
+    const re = new RegExp("(?:PSN|ORG|CNT)\\d{2,4}" + (words.length ? "|" + words.join("|") : ""), "g");
+    let out = "", at = 0;
+    t.replace(re, function (m, i) {
+      const tok = /^(PSN|ORG|CNT)\d{2,4}$/.test(m);
+      out += esc(t.slice(at, i)) + (tok ? '<mark class="ok" title="元の言葉：' + esc(Mask.label(m)) + '">' + m + "</mark>" : '<mark class="ng">' + esc(m) + "</mark>");
+      at = i + m.length; return m;
+    });
+    return out + esc(t.slice(at));
+  }
+  function renderSend(manualOpen) {
+    text.step = 2;
+    const auto = !!ctx.store.state.ai, o = outgoing(), sus = Mask.suspects(o.src + "\n" + o.list, text.ignore), top = $("mn-prev") ? $("dlg-body").scrollTop : 0;
+    const rows = sus.map(function (x) {
+      const b = function (act, label) { return '<button type="button" class="btn ghost small" data-min="' + act + '" data-word="' + esc(x.word) + '">' + label + "</button>"; };
+      return '<div class="mn-sus"><b>' + esc(x.word) + "</b><span>" + b("hide-p", "人の名前") + b("hide-o", "社名") + b("skip", "問題ない") + "</span></div>";
+    }).join("");
+    const manual = '<div class="row"><button type="button" class="btn' + (auto ? " ghost" : "") + '" data-min="copy">指示文と議事録をコピー</button></div>'
+      + '<p style="margin:0">コピーしたものを Gemini に貼り付けて送り、返ってきた答えをここに貼ります。</p>'
+      + '<label class="field">Gemini の答えを貼り付ける<textarea id="mn-answer" rows="6" spellcheck="false" placeholder="Gemini の答えを、そのまま貼り付け">' + esc(text.answer) + "</textarea></label>"
+      + '<p class="note" style="margin:0">答えは、まるごと貼るだけです。ファイルにしたり、GitHub にアップロードしたりする必要はありません。</p>'
+      + '<div class="row"><button type="button" class="btn' + (auto ? " ghost" : "") + '" data-min="review">貼り付けた答えで確認画面へ</button></div>';
+    ui.openDialog("送る前に確認",
+      '<p style="margin:0">名前・社名・連絡先を記号に置き換えました。Gemini に送るのは、下の文章と、決まった指示文だけです。答えが返ったら、ボードが元の名前に戻します。</p>'
+      + (rows ? '<div class="mn-warnbox"><b>名前や社名が残っていないか、見てください（' + sus.length + "件）</b>" + rows + '<button type="button" class="btn ghost small" data-min="skip-all">残りは全部、問題ない</button></div>' : "")
+      + '<div class="mn-hide"><input id="mn-word" aria-label="ほかに伏せる言葉" placeholder="ほかに伏せる言葉（下の文章で選ぶと入ります）"><button type="button" class="btn ghost small" data-min="hide-p">人の名前</button><button type="button" class="btn ghost small" data-min="hide-o">社名</button></div>'
+      + (ctx.isAdmin() ? '<p class="note" style="margin:0">社名として伏せた言葉は、この案件の「設定」に覚えて、次からも伏せます。</p>' : "")
+      + '<h4>送る議事録</h4><div class="mn-prev" id="mn-prev">' + paint(o.src, sus) + "</div>"
+      + '<h4>いっしょに送る、登録済みの項目名</h4><div class="mn-prev small">' + paint(o.list, sus) + "</div>"
+      + '<label class="check"><input type="checkbox" id="mn-sure"> 名前と社名が残っていないことを確かめました</label>'
+      + '<p class="err" id="mn-err" role="alert" hidden></p>'
+      + (auto ? '<div class="row"><button type="button" class="btn" data-min="auto" id="mn-auto">Gemini に送って整理する</button><button type="button" class="btn ghost" data-min="edit">議事録に戻る</button><button type="button" class="btn ghost" data-action="close-dialog">閉じる</button></div>'
+        + '<details id="mn-manual"' + (manualOpen ? " open" : "") + '><summary class="note">うまくいかないとき：自分で Gemini に貼り付ける</summary>' + manual + "</details>"
+        : manual + '<div class="row"><button type="button" class="btn ghost" data-min="edit">議事録に戻る</button><button type="button" class="btn ghost" data-action="close-dialog">閉じる</button></div>'));
+    $("dlg-body").scrollTop = top;
+  }
+  function hideWord(word, kind) {
+    keepPaste();
+    const w = String(word || $("mn-word").value).normalize("NFKC").trim();
+    if (!w) return ui.err("mn-err", "伏せる言葉を入れてください");
+    if (w.length > 60) return ui.err("mn-err", "伏せる言葉は、60文字までにしてください");
+    const list = text[kind]; if (list.indexOf(w) < 0) list.push(w);
+    renderSend();
+  }
+  /** 送ってよいかを確かめる。だめなら理由を出して false */
+  function sure() {
+    const o = outgoing();
+    if (Mask.suspects(o.src + "\n" + o.list, text.ignore).length) { ui.err("mn-err", "名前や社名かもしれない言葉が残っています。上の一覧で、1つずつ選んでください"); return null; }
+    if (!$("mn-sure").checked) { ui.err("mn-err", "文章を見て、「名前と社名が残っていないことを確かめました」にチェックを付けてください"); return null; }
+    return o;
+  }
+  /** 社名として伏せた言葉を、案件の設定に覚える（管理者だけ） */
+  function rememberOrgs() {
+    if (!ctx.isAdmin()) return;
+    const cur = ctx.BASE.meta.hide || [], add = text.orgs.filter(function (w) { return cur.indexOf(w) < 0; });
+    if (!add.length) return;
+    ctx.store.setConfig({ meta: Object.assign({}, ctx.BASE.meta, { hide: cur.concat(add).slice(-300) }), events: ctx.BASE.events, materials: ctx.BASE.materials }).catch(function () { /* 覚えられなくても、今回は伏せてある */ });
+  }
+
+  /* ---------- 自動：伏せた議事録を、サーバー経由で Gemini に渡す ---------- */
+  async function autoRun() {
+    if (busy) return ui.err("mn-err", "いま、前の議事録を整理しています。終わるまでお待ちください");
+    keepPaste();
+    const o = sure(), at = ctx.store.state.project;
+    if (!o) return;
+    const btn = $("mn-auto");
+    busy = true; btn.disabled = true; btn.textContent = "Gemini が読んでいます…"; $("mn-err").hidden = true;
+    const here = function () { return btn.isConnected && $("dlg").open; };
+    let fail = "", leak = false;
+    try {
+      const answer = await ctx.store.askGemini(o.head, o.body);
+      if (ctx.store.state.project !== at || project !== at) return;      // 待つ間に案件が切り替わった
+      text.answer = answer;
+      rememberOrgs();
+      fail = build();
+    } catch (e) {
+      fail = e.message || "Gemini に渡せませんでした";
+      if (e.words) { leak = true; e.words.forEach(function (w) { if (text.people.indexOf(w) < 0) text.people.push(w); }); }
+    } finally { busy = false; }
+    if (!here()) { ctx.toast(fail ? "議事録を整理できませんでした：" + fail : "議事録の整理が終わりました。「議事録から作成」を開いて確認してください"); return; }
+    if (!fail) { renderReview(); return; }
+    renderSend(!leak);
+    ui.err("mn-err", fail.replace(/。$/, "") + (leak ? "" : "。下の「自分で Gemini に貼り付ける」でも進められます"));
+    $("mn-err").scrollIntoView({ block: "center" });
   }
   /** ファイルを選んだとき。議事録の文章ファイルは、中身を文章の欄に入れる。 */
   async function onPick(input) {
@@ -253,7 +389,11 @@
     const bad = files.map(window.BoardFiles.problem).filter(Boolean);
     for (const f of files) {
       if (window.BoardFiles.problem(f)) continue;
-      if (kind === "srcFiles" && (/^text\/plain/.test(f.type) || /\.(txt|md)$/i.test(f.name))) { text.src = (text.src ? text.src + "\n\n" : "") + await readText(f); continue; }
+      if (kind === "srcFiles" && (/^text\/plain/.test(f.type) || /\.(txt|md|docx)$/i.test(f.name))) {
+        try { text.src = (text.src ? text.src + "\n\n" : "") + (/\.docx$/i.test(f.name) ? await readDocx(f) : await readText(f)); }
+        catch (e) { bad.push("「" + f.name + "」の文章を読めませんでした。中身をコピーして貼り付けてください"); }
+        continue;
+      }
       if (!text[kind].some(function (x) { return x.file.name === f.name && x.file.size === f.size && x.file.lastModified === f.lastModified; })) text[kind].push({ id: ctx.store.newId("f"), file: f });
     }
     const top = $("dlg-body").scrollTop;
@@ -265,6 +405,33 @@
   async function readText(f) {
     const b = await f.arrayBuffer();
     try { return new TextDecoder("utf-8", { fatal: true }).decode(b); } catch (e) { return new TextDecoder("shift_jis").decode(b); }
+  }
+  /** Word（.docx）から文章だけを取り出す。.docx は zip なので、中の word/document.xml を開く。 */
+  async function readDocx(f) {
+    const b = new Uint8Array(await f.arrayBuffer()), v = new DataView(b.buffer), name = "word/document.xml";
+    let e = b.length - 22;
+    while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+    if (e < 0) throw new Error("zip");
+    let p = v.getUint32(e + 16, true);
+    for (let i = v.getUint16(e + 10, true); i > 0; i--) {
+      const len = v.getUint16(p + 28, true), n = new TextDecoder().decode(b.subarray(p + 46, p + 46 + len));
+      if (n === name) {
+        const h = v.getUint32(p + 42, true), from = h + 30 + v.getUint16(h + 26, true) + v.getUint16(h + 28, true);
+        const raw = new Blob([b.subarray(from, from + v.getUint32(p + 20, true))]);
+        const xml = v.getUint16(p + 10, true) === 0 ? await raw.text() : await new Response(raw.stream().pipeThrough(new DecompressionStream("deflate-raw"))).text();
+        const doc = new DOMParser().parseFromString(xml, "application/xml"), lines = [];
+        Array.from(doc.getElementsByTagName("w:p")).forEach(function (el) {
+          let s = "";
+          Array.from(el.getElementsByTagName("*")).forEach(function (t) { if (t.tagName === "w:t") s += t.textContent; else if (t.tagName === "w:tab") s += "\t"; else if (t.tagName === "w:br") s += "\n"; });
+          lines.push(s);
+        });
+        const out = lines.join("\n").trim();
+        if (!out) throw new Error("empty");
+        return out;
+      }
+      p += 46 + len + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+    }
+    throw new Error("no document");
   }
   /** 議事録そのものをドライブに保存する。保存したものは、もう一度送らない。 */
   async function saveMinutes() {
@@ -291,26 +458,37 @@
     } catch (e) { btn.disabled = false; btn.textContent = "議事録だけ保存"; if ($("mn-err")) ui.err("mn-err", "保存できませんでした：" + (e.message || "")); else ctx.toast("議事録を保存できませんでした"); }
   }
   async function copyPrompt() {
-    const el = $("mn-prompt");
     keepPaste();
-    el.value = prompt() + text.src;
-    try { await navigator.clipboard.writeText(el.value); ctx.toast("指示文をコピーしました"); }
+    const o = sure();
+    if (!o) return;
+    const all = o.head + "\n" + o.body;
+    let ok = false;
+    try { await navigator.clipboard.writeText(all); ok = true; }
     catch (e) {
-      el.closest("details").open = true; el.focus(); el.select();
-      let ok = false; try { ok = document.execCommand("copy"); } catch (e2) { /* 下で案内 */ }
-      ctx.toast(ok ? "指示文をコピーしました" : "コピーできませんでした。選ばれている指示文を、手でコピーしてください");
+      const el = document.createElement("textarea");
+      el.value = all; $("dlg-body").appendChild(el); el.select();
+      try { ok = document.execCommand("copy"); } catch (e2) { /* 下で案内 */ }
+      el.remove();
     }
+    if (ok) rememberOrgs();
+    ctx.toast(ok ? "コピーしました。Gemini に貼り付けてください" : "コピーできませんでした。ブラウザの設定で、コピーを許可してください");
+  }
+  /** 答えとファイルから、確認する内容を作る。問題があれば、その文を返す。 */
+  function build() {
+    let cards = [];
+    try { if (text.answer.trim()) { const d = dict(); cards = parseAnswer(text.answer).map(function (x, i, a) { return toCard(x, i, a, d); }); } }
+    catch (e) { return e.message; }
+    const files = parseFiles(text.files, cards);
+    if (text.files.trim() && files.length === text.newFiles.length) return "「URL で付ける」の欄に、https:// から始まる URL がありません";
+    if (!cards.length && !files.length) return "登録できる内容がありませんでした";
+    draft = { project: ctx.store.state.project, cards: cards, files: files };
+    return "";
   }
   function toReview() {
     keepPaste();
     if (!text.answer.trim() && !text.files.trim() && !text.newFiles.length) return ui.err("mn-err", "Gemini の答えを貼り付けるか、項目に付けるファイルを選んでください");
-    let cards = [];
-    try { if (text.answer.trim()) cards = parseAnswer(text.answer).map(toCard); }
-    catch (e) { return ui.err("mn-err", e.message); }
-    const files = parseFiles(text.files, cards);
-    if (text.files.trim() && files.length === text.newFiles.length) return ui.err("mn-err", "「URL で付ける」の欄に、https:// から始まる URL がありません");
-    if (!cards.length && !files.length) return ui.err("mn-err", "登録できる内容がありませんでした");
-    draft = { project: ctx.store.state.project, cards: cards, files: files };
+    const bad = build();
+    if (bad) return ui.err("mn-err", bad);
     renderReview();
   }
 
@@ -483,8 +661,15 @@
     else if (a === "copy") copyPrompt();
     else if (a === "keep") keepMinutes(b);
     else if (a === "unpick") { keepPaste(); text[b.dataset.kind] = text[b.dataset.kind].filter(function (x) { return x.id !== b.dataset.id; }); const top = $("dlg-body").scrollTop; renderPaste(); $("dlg-body").scrollTop = top; }
+    else if (a === "next") toSend(b);
+    else if (a === "edit") { keepPaste(); renderPaste(); }
+    else if (a === "hide-p") hideWord(b.dataset.word, "people");
+    else if (a === "hide-o") hideWord(b.dataset.word, "orgs");
+    else if (a === "skip") { keepPaste(); text.ignore.push(b.dataset.word); renderSend(); }
+    else if (a === "skip-all") { keepPaste(); document.querySelectorAll("#dlg-body [data-min=skip]").forEach(function (x) { text.ignore.push(x.dataset.word); }); renderSend(); }
+    else if (a === "auto") autoRun();
     else if (a === "review") toReview();
-    else if (a === "back") { if (window.confirm("貼り付けの画面に戻ります。確認画面で直した内容は消えます。よろしいですか？")) { draft = null; renderPaste(); } }
+    else if (a === "back") { if (window.confirm("貼り付けの画面に戻ります。確認画面で直した内容は消えます。よろしいですか？")) { draft = null; if (text.step === 2) renderSend(); else renderPaste(); } }
     else if (a === "save") save();
     else if (a === "task-del") {
       sync();
@@ -500,9 +685,14 @@
     if (e.target.classList.contains("mn-target")) { sync(); renderReview(true); }
     else if (e.target.classList.contains("mn-fto") && e.target.value) e.target.closest("[data-file]").querySelector(".mn-fchk").checked = true;
   });
+  // 送る文章の中で選んだ言葉を、「ほかに伏せる言葉」に入れる
+  document.addEventListener("mouseup", function (e) {
+    const box = e.target.closest && e.target.closest(".mn-prev"), w = box && String(window.getSelection()).trim();
+    if (w && w.length <= 60 && w.indexOf("\n") < 0 && $("mn-word")) $("mn-word").value = w;
+  });
   // 途中で閉じても、直した内容を残す
   $("dlg").addEventListener("close", function () {
-    if ($("mn-answer")) keepPaste();
+    if ($("mn-src") || $("mn-answer")) keepPaste();
     else sync();
   });
 

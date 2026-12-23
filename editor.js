@@ -321,6 +321,7 @@
       + '<p class="note" style="margin:0">項目が入っている領域は、外せません。</p>'
       + '<label class="field">ボードの URL（期限メールの末尾に載せる。https:// から）<input id="st-url" value="' + esc(B.meta.url || "") + '"></label>'
 
+      + '<label class="field">Gemini に送らない言葉（社名・取引先名など、1行に1つ）<textarea id="st-hide" rows="3" spellcheck="false">' + esc((B.meta.hide || []).join("\n")) + "</textarea></label>"
       + '<label class="field">休日（カンマ区切り。例 2026-12-23, 2027-01-01。土日は自動）<input id="st-hol" value="' + esc((B.meta.holidays || []).join(", ")) + '"></label>'
       + '<label class="field">本番（1行に1つ「開始日, 終了日, 名前」）<textarea id="st-ev" rows="4" spellcheck="false">' + esc(evTxt) + "</textarea></label>"
       + '<label class="field">共通資料（1行に1つ「分類 | 名前 | https://…」。分類：提案資料／進行資料／入稿フォーマット）<textarea id="st-mat" rows="6" spellcheck="false">' + esc(matTxt) + "</textarea></label>"
@@ -354,6 +355,7 @@
     if (url && !/^https:\/\//.test(url)) return err("st-err", "ボードの URL は https:// から始めてください");
     const meta = Object.assign({}, ctx.BASE.meta, { title: $("st-title").value.trim() || "案件ボード", areas: areas, holidays: hol, updated: E.toIso(ctx.today) });
     if (url) meta.url = url; else delete meta.url;
+    meta.hide = $("st-hide").value.split("\n").map(function (w) { return w.trim().slice(0, 60); }).filter(Boolean).slice(0, 300);
     try { await ctx.store.setConfig({ meta: meta, events: events, materials: materials }); closeDialog(); ctx.toast("保存しました"); }
     catch (e) { failToast(e); }
   }
