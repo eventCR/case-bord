@@ -66,6 +66,7 @@
       res = await r.json();
     } catch (e) { const err = new Error("サーバーに繋がりません"); err.code = "network"; throw err; }
     if (res && res.ok) return res;
+    if (res && /^不明な操作/.test(res.message || "")) res.message = "Apps Script が古い版のままです。Code.gs を貼り替えて、「デプロイを管理」から新バージョンでデプロイしてください。";
     const err = new Error((res && res.message) || "エラーが起きました");
     err.code = (res && res.code) || "error";
     throw err;
@@ -188,6 +189,7 @@
 
   const listUsers = function () { return api("listUsers").then(function (r) { return r.users; }); };
   const setUser = function (u) { return write(function () { return api("setUser", { user: u }); }); };
+  const renameUser = function (from, u) { return write(function () { return api("renameUser", { from: from, user: u }); }).then(reload); };
   const deleteUser = function (login) { return write(function () { return api("deleteUser", { login: login }); }); };
   const sendDigests = function (dry) { return api("sendDigests", { dry: !!dry }).then(function (r) { return r.sent; }); };
 
@@ -195,7 +197,7 @@
     state: state, init: init, newId: newId, blankConfig: blankConfig,
     setItem: setItem, deleteItem: deleteItem, setPerson: setPerson, deletePerson: deletePerson, setConfig: setConfig,
     seed: seed, searchUsers: async function () { return []; }, profiles: async function () { return {}; },
-    listUsers: listUsers, setUser: setUser, deleteUser: deleteUser, sendDigests: sendDigests,
+    listUsers: listUsers, setUser: setUser, renameUser: renameUser, deleteUser: deleteUser, sendDigests: sendDigests,
     switchProject: switchProject, createProject: createProject, updateProject: updateProject, deleteProject: deleteProject,
     login: login, logout: logout, changePassword: changePassword
   };

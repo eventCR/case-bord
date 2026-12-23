@@ -22,6 +22,7 @@
     $("dlg-title").textContent = title;
     $("dlg-body").innerHTML = html;
     if (!$("dlg").open) $("dlg").showModal();
+    $("dlg-body").scrollTop = 0; // 保存後のお知らせが見えるように、先頭へ戻す
   }
   function closeDialog() { if ($("dlg").open) $("dlg").close(); }
   function err(id, msg) { const e = $(id); e.textContent = msg; e.hidden = false; }
@@ -398,7 +399,7 @@
       + '<p class="note" style="margin:0">ここで作ったアカウントだけが、ボードに入れます。管理者は、すべての案件に入れます。それ以外の人は、下で選んだ案件だけに入れます。</p>'
       + (rows ? '<div style="overflow:auto"><table class="tbl"><thead><tr><th>ID</th><th>名前</th><th>権限</th><th>見える範囲</th><th>入れる案件</th><th>状態</th><th>メモ</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div>" : '<p class="empty">アカウントがありません。</p>')
       + "<h4>" + (edit ? "アカウントを変更" : "アカウントを作る") + "</h4>"
-      + '<div class="grid2"><label class="field">ログインID（英小文字・数字・ . _ - の3〜32文字）<input id="us-login" autocomplete="off" autocapitalize="none" spellcheck="false" value="' + esc(u.login || "") + '"' + (edit ? " readonly" : "") + "></label>"
+      + '<div class="grid2"><label class="field">ログインID（英小文字・数字・ . _ - の3〜32文字）<input id="us-login" autocomplete="off" autocapitalize="none" spellcheck="false" value="' + esc(u.login || "") + '"></label>'
       + '<label class="field">表示名<input id="us-name" autocomplete="off" value="' + esc(u.name || "") + '"></label></div>'
       + '<label class="field">パスワード（8文字以上' + (edit ? "。変えるときだけ入力" : "") + ')<span class="inline"><input id="us-pw" autocomplete="new-password" spellcheck="false" value=""><button type="button" class="btn ghost small" data-action="user-gen">自動で作る</button></span></label>'
       + '<div class="grid2"><label class="field">権限<select id="us-role">' + opt([["viewer", "閲覧者（見るだけ）"], ["editor", "編集者"], ["admin", "管理者（全案件）"]], u.role) + "</select></label>"
@@ -407,7 +408,7 @@
       + '<label class="field">メモ（会社名など）<input id="us-note" value="' + esc(u.note || "") + '"></label>'
       + '<label class="check"><input id="us-active" type="checkbox" ' + (u.active === false ? "" : "checked") + "> 有効（外すと、ログインできなくなる）</label>"
       + '<p class="err" id="us-err" hidden></p>'
-      + '<div class="row"><button type="button" class="btn" data-action="user-save">' + (edit ? "保存" : "作成") + '</button>'
+      + '<div class="row"><button type="button" class="btn" data-action="user-save" data-from="' + esc(edit ? u.login : "") + '">' + (edit ? "保存" : "作成") + '</button>'
       + (edit ? '<button type="button" class="btn ghost" data-action="user-new">新しく作る</button>' : "")
       + '<button type="button" class="btn ghost" data-action="close-dialog">閉じる</button></div>');
   }
@@ -415,20 +416,22 @@
     const u = userCache.find(function (x) { return x.login === login; });
     if (u) renderUsers(u);
   }
-  async function saveUser() {
+  async function saveUser(from) {
     if (!guard(true)) return;
     const login = $("us-login").value.trim().toLowerCase(), pw = $("us-pw").value;
     if (!/^[a-z0-9][a-z0-9_.\-]{2,31}$/.test(login)) return err("us-err", "ログインIDは、英小文字・数字・ . _ - の3〜32文字にしてください");
     const exists = userCache.some(function (x) { return x.login === login; });
-    if (!exists && pw.length < 8) return err("us-err", "パスワードは8文字以上にしてください");
+    if (exists && login !== from) return err("us-err", "このログインIDは、すでに使われています");
+    const renamed = !!from && from !== login;
+    if (!from && pw.length < 8) return err("us-err", "パスワードは8文字以上にしてください");
     if (pw && pw.length < 8) return err("us-err", "パスワードは8文字以上にしてください");
     const projects = Array.prototype.map.call(document.querySelectorAll(".us-proj:checked"), function (c) { return c.value; });
     const user = { login: login, name: $("us-name").value.trim() || login, role: $("us-role").value, scope: $("us-scope").value, projects: projects, active: $("us-active").checked, note: $("us-note").value.trim() };
     if (pw) user.password = pw;
     try {
-      await ctx.store.setUser(user);
+      if (renamed) await ctx.store.renameUser(from, user); else await ctx.store.setUser(user);
       userCache = await ctx.store.listUsers();
-      renderUsers(null, pw ? "保存しました。ID <b>" + esc(login) + "</b>、パスワード <b>" + esc(pw) + "</b> を本人に伝えてください。この画面を閉じると、パスワードは見られなくなります。" : "保存しました。");
+      renderUsers(null, pw ? "保存しました。ID <b>" + esc(login) + "</b>、パスワード <b>" + esc(pw) + "</b> を本人に伝えてください。この画面を閉じると、パスワードは見られなくなります。" : renamed ? "ログインIDを <b>" + esc(login) + "</b> に変えました。次のログインから、新しいIDを使ってください。パスワードは変わりません。" : "保存しました。");
     } catch (e) { err("us-err", e.message || "保存できませんでした"); }
   }
   async function removeUser(login) {
@@ -580,7 +583,7 @@
       "person-save": function () { savePerson(d.id); },
       "person-delete": function () { deletePerson(d.id); },
       "users": openUsers,
-      "user-save": saveUser,
+      "user-save": function () { saveUser(d.from); },
       "user-edit": function () { fillUser(d.login); },
       "user-delete": function () { removeUser(d.login); },
       "user-new": function () { renderUsers(); },

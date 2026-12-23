@@ -347,3 +347,6 @@ button.asec-head:hover { filter: brightness(1.07); }
 .projrow.arch input { opacity: .6; }
 fieldset.projs { border: 1px solid var(--line); border-radius: 6px; margin: 8px 0; padding: 6px 10px; display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow: auto; }
 fieldset.projs legend { font-size: 12px; font-weight: 700; color: var(--muted); padding: 0 4px; }
+
+/* ダイアログの中の表や選択欄が、高さ不足でつぶれないようにする */
+.dlg-body > * { flex-shrink: 0; }
