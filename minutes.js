@@ -10,10 +10,11 @@
 (function () {
   "use strict";
   let ctx = null, ui = null;
-  const EMPTY = function () { return { answer: "", files: "", src: "", srcId: null, srcSaved: "", srcFiles: [], newFiles: [], accounts: null, people: [], orgs: [], sent: null, dict: null }; };
+  const EMPTY = function () { return { answer: "", files: [], src: "", srcId: null, srcSaved: "", srcFiles: [], newFiles: [], accounts: null, people: [], orgs: [], sent: null, dict: null }; };
   let text = EMPTY();                     // 貼り付けた内容と選んだファイル（登録が終わるまで残す）。srcFiles・newFiles は { id, file, saved }
   let draft = null;                       // 確認中の内容 { project, cards, files }
   let busy = false, project = null;
+  const Rows = window.BoardRows;
   const $ = function (id) { return document.getElementById(id); };
   const clone = function (o) { return JSON.parse(JSON.stringify(o)); };
   const esc = function (s) {
@@ -41,6 +42,7 @@
       "- 人の名前・会社名・連絡先は、PSN01・ORG01・CNT01 のような記号に置き換えてある。記号は変えず、そのまま書く。元の名前を推測しない。",
       "- 日付は YYYY-MM-DD にする。年がなければ、議事録の開催日（分からなければ今日）に一番近い、これから来る日付にする。",
       "- 「来週の金曜」のような書き方は日付に直し、unsure に元の表現を書く。「月末ごろ」「なるべく早く」など、日付が決まらないものは null にして、unsure に元の表現を書く。",
+      "- 金額は、議事録に書かれているときだけ costs に入れる。単価と個数があれば price と qty、「一式」や総額だけなら amount に、数字で書く。計算や推測はしない。",
       "- 決定していない案、すでに終わった話、雑談は入れない。",
       "- source には、根拠になった議事録の文を短くそのまま書く。",
       "- JSON の前後に、説明を書かない。",
@@ -57,6 +59,7 @@
           next: { text: "次にやること", due: "YYYY-MM-DD または null" },
           schedule: [{ label: "日程の名前", date: "YYYY-MM-DD", kind: "日程の種類" }],
           tasks: [{ title: "作業の内容", assignee: "PSN01 のような記号 または null", due: "YYYY-MM-DD または null" }],
+          costs: [{ name: "品目", price: "単価の数字 または null", qty: "個数の数字 または null", unit: "単位 または null", amount: "一式・総額の数字 または null" }],
           note: "残しておくべき決定事項や条件（なければ null）",
           source: "根拠になった議事録の文",
           unsure: ["人が確認したほうがよい点"]
@@ -200,36 +203,45 @@
     const ms = [];
     (Array.isArray(x.schedule) ? x.schedule : []).slice(0, 50).forEach(function (m) {
       if (!m || typeof m !== "object") return;
-      const label = str(m.label, 60).replace(/[,，\n]/g, " ") || str(m.kind, 20), d = date(m.date, "日程「" + label + "」");
+      const label = str(m.label, 60).replace(/\n/g, " ") || str(m.kind, 20), d = date(m.date, "日程「" + label + "」");
       if (!label || !d) { if (label && blank(m.date)) warn.push("日程「" + label + "」は、日付がないので入れていません"); return; }
       let k = kinds[str(m.kind)];
       if (!k) { k = "due"; warn.push("日程「" + label + "」の種類が分からないので、「締切」にしました"); }
-      ms.push(label + ", " + d + ", " + E.KINDS[k]);
+      ms.push({ label: label, date: d, kind: k });
     });
     const tasks = (Array.isArray(x.tasks) ? x.tasks : []).slice(0, 100).map(function (t) {
       const title = t && typeof t === "object" ? str(t.title, 200) : str(t, 200);
       if (!title) return null;
       return { id: ctx.store.newId("t"), title: title, assignee: person(t.assignee, "担当"), due: date(t.due, "「" + title.slice(0, 20) + "」") };
     }).filter(Boolean);
+    const costs = [];
+    (Array.isArray(x.costs) ? x.costs : []).slice(0, 50).forEach(function (c) {
+      if (!c || typeof c !== "object") return;
+      const cname = blank(c.name) ? "" : str(c.name, 100), v = {};
+      ["price", "qty", "amount"].forEach(function (k) {
+        v[k] = blank(c[k]) ? null : Rows.num(c[k]);
+        if (Number.isNaN(v[k])) { v[k] = null; warn.push("「" + (cname || "金額") + "」の数字「" + str(c[k], 30) + "」を読めなかったので、空にしました"); }
+      });
+      if (v.price === null && v.amount === null) { if (cname && v.qty !== null) costs.push({ name: cname, mode: "unit", price: "", qty: v.qty, unit: blank(c.unit) ? "" : str(c.unit, 20) }); return; }
+      costs.push(v.price !== null ? { name: cname, mode: "unit", price: v.price, qty: v.qty, unit: blank(c.unit) ? "" : str(c.unit, 20) } : { name: cname, mode: "set", amount: v.amount });
+    });
     const nextText = blank(next.text) ? "" : str(next.text, 300), nextDue = date(next.due, "次の期限");
     const ball = person(x.ball, "ボールの持ち主");
     (Array.isArray(x.unsure) ? x.unsure : blank(x.unsure) ? [] : [x.unsure]).slice(0, 10).forEach(function (u) { if (!blank(u)) warn.push(str(u, 200)); });
     return {
       id: ctx.store.newId("i"), on: !warn.length, warn: warn, target: target, name: name, area: area ? area.id : "",
-      cat: blank(x.cat) ? "" : str(x.cat, 60), ball: ball, nextText: nextText, nextDue: nextDue, ms: ms.join("\n"), tasks: tasks,
+      cat: blank(x.cat) ? "" : str(x.cat, 60), ball: ball, nextText: nextText, nextDue: nextDue, ms: ms, costs: costs, tasks: tasks,
       note: blank(x.note) ? "" : str(x.note, 2000), source: blank(x.source) ? "" : str(x.source, 400)
     };
   }
 
-  /** 1行に1つ「名前 URL」（区切りはタブ・空白・カンマ・| のどれでも） */
-  function parseFiles(src, cards) {
+  /** 付けるファイル（URL と、選んだファイル） */
+  function parseFiles(links, cards) {
     const out = [], seen = {};
-    src.split("\n").forEach(function (line) {
-      const m = /https:\/\/[^\s,|"<>]+/.exec(line);
-      if (!m || seen[m[0]]) return;
-      seen[m[0]] = 1;
-      const label = (line.slice(0, m.index) + " " + line.slice(m.index + m[0].length)).replace(/^[\s,|"]+|[\s,|"]+$/g, "").slice(0, 200);
-      out.push({ label: label || "ファイル", url: m[0], to: label ? guessTarget(label, cards) : "" });
+    links.forEach(function (l) {
+      if (seen[l.url]) return;
+      seen[l.url] = 1;
+      out.push({ label: l.label, url: l.url, to: guessTarget(l.label, cards) });
     });
     text.newFiles.forEach(function (n) { out.push({ label: n.file.name, file: n.file, id: n.id, to: guessTarget(n.file.name, cards) }); });
     out.forEach(function (f) { f.on = !!f.to; });
@@ -260,7 +272,7 @@
     renderPaste();
   }
   const keepPaste = function () {
-    if ($("mn-files")) text.files = $("mn-files").value;
+    if ($("mn-files")) text.files = Rows.raw("mn-files");
     if ($("mn-src")) text.src = $("mn-src").value;
   };
   const picked = function (list, kind) {
@@ -288,7 +300,7 @@
       + (text.srcFiles.length ? '<p class="note" style="margin:0">画像・PDF は保存だけします。中の名前を伏せられないので、Gemini には送りません。</p>' : "")
       + '<label class="field">項目に付ける画像・ファイル（なくてもよい。1つ 10MB まで）<input type="file" multiple class="mn-pickfile" data-kind="newFiles"></label>'
       + '<div id="mn-newFiles">' + picked(text.newFiles, "newFiles") + "</div>"
-      + '<details' + (text.files ? " open" : "") + '><summary class="note">URL で付ける</summary><label class="field">1行に1つ「ファイル名 URL」<textarea id="mn-files" rows="4" spellcheck="false" placeholder="のれん_入稿データ.pdf https://drive.google.com/…">' + esc(text.files) + "</textarea></label></details>"
+      + '<details' + (text.files.length ? " open" : "") + '><summary class="note">URL で付ける</summary>' + Rows.html("mn-files", "links", text.files) + "</details>"
       + '<p class="note" style="margin:0">ファイル名に項目の名前が入っていると、付ける項目を自動で選びます。議事録とファイルは、登録するときに保存されます。</p>'
       + '<p class="err" id="mn-err" role="alert" hidden></p>'
       + '<div class="row"><button type="button" class="btn" data-min="next" id="mn-next">整理する</button><button type="button" class="btn ghost" data-min="keep">議事録だけ保存</button><button type="button" class="btn ghost" data-action="close-dialog">閉じる</button></div>'
@@ -300,8 +312,10 @@
   async function run(btn) {
     if (busy) return ui.err("mn-err", "いま、前の議事録を整理しています。終わるまでお待ちください");
     keepPaste();
+    const urls = Rows.read("mn-files");
+    if (urls.error) return ui.err("mn-err", urls.error);
     if (!text.src.trim()) {
-      if (text.newFiles.length || text.files.trim()) { text.answer = ""; text.sent = null; const bad = build(); if (bad) return ui.err("mn-err", bad); return renderReview(); } // ファイルを付けるだけ
+      if (text.newFiles.length || text.files.length) { text.answer = ""; text.sent = null; const bad = build(); if (bad) return ui.err("mn-err", bad); return renderReview(); } // ファイルを付けるだけ
       return ui.err("mn-err", text.srcFiles.length ? "画像・PDF の中の文章は読み取れません。議事録の文章を貼り付けるか、Word のファイルを選んでください。保存だけなら「議事録だけ保存」を押してください" : "議事録の文章を貼り付けるか、ファイルを選んでください");
     }
     const at = ctx.store.state.project, here = function () { return btn.isConnected && $("dlg").open; };
@@ -421,8 +435,7 @@
     let cards = [];
     try { if (text.answer.trim()) { const d = text.dict || dict(); cards = parseAnswer(text.answer).map(function (x, i, a) { return toCard(x, i, a, d); }); } }
     catch (e) { return e.message; }
-    const files = parseFiles(text.files, cards);
-    if (text.files.trim() && files.length === text.newFiles.length) return "「URL で付ける」の欄に、https:// から始まる URL がありません";
+    const files = parseFiles(Rows.check("links", text.files).value || [], cards);
     if (!cards.length && !files.length) return "登録できる内容がありませんでした";
     draft = { project: ctx.store.state.project, cards: cards, files: files };
     return "";
@@ -455,7 +468,8 @@
       + '<label class="field">ボールの持ち主<select class="mn-ball">' + opt(people([["", ex ? "変えない" : "自動"]]), c.ball) + "</select></label></div>"
       + (ex && ex.next && ex.next.text ? '<p class="note" style="margin:0">いまの「次にやること」：' + esc(ex.next.text) + (ex.next.due ? "（" + esc(ex.next.due) + "）" : "") + "</p>" : "")
       + (taskRows ? '<div class="mn-tasks"><span class="mn-cap">タスク</span>' + taskRows + "</div>" : "")
-      + (c.ms ? '<label class="field">日程（名前, 日付, 種類）<textarea class="mn-ms" rows="' + Math.min(6, c.ms.split("\n").length + 1) + '" spellcheck="false">' + esc(c.ms) + "</textarea></label>" : "")
+      + '<div class="mn-tasks"><span class="mn-cap">日程</span>' + Rows.html("", "ms", c.ms, "mn-ms") + "</div>"
+      + '<div class="mn-tasks"><span class="mn-cap">金額</span>' + Rows.html("", "costs", c.costs, "mn-costs") + "</div>"
       + (c.note ? '<label class="field">メモ' + (ex ? "（いまのメモの後ろに足す）" : "") + '<textarea class="mn-note" rows="2">' + esc(c.note) + "</textarea></label>" : "")
       + "</section>";
   }
@@ -473,13 +487,13 @@
       '<p class="note" style="margin:0">チェックが付いたものだけを登録します。内容はここで直せます。登録したあとも、いつもどおり手で編集できます。</p>'
       + group("要確認", cs.filter(function (c) { return c.warn.length; }), "はっきりしない点があります。確かめてから、チェックを付けてください。")
       + group("新規", cs.filter(function (c) { return !c.warn.length && !c.target; }))
-      + group("既存の更新", cs.filter(function (c) { return !c.warn.length && c.target; }), "同じ名前のタスクと日程は上書きし、ほかは足します。工程の状態は変えません。")
+      + group("既存の更新", cs.filter(function (c) { return !c.warn.length && c.target; }), "同じ名前のタスク・日程・品目は上書きし、ほかは足します。工程の状態は変えません。")
       + (files ? '<h4 class="mn-h">ファイル（' + draft.files.length + '件）</h4><p class="note" style="margin:0">選んだ項目に付けます。ファイル名に項目の名前が入っていれば、自動で選んであります。</p>' + files : "")
       + (text.sent ? '<details id="mn-sent"><summary class="note">Gemini に送った文章を見る</summary><p class="note">緑の記号が、伏せた言葉です（重ねると、元の言葉が出ます）。伏せもれがあれば、「設定」の「Gemini に送らない言葉」に足すと、次から伏せます。</p><div class="mn-prev">' + paint(text.sent.src) + '</div><p class="note">いっしょに送った、登録済みの項目名</p><div class="mn-prev small">' + paint(text.sent.list) + "</div></details>" : "")
-      + '<p class="err" id="mn-err" role="alert" hidden></p>'
+      + '<div class="dlg-foot"><p class="err" id="mn-err" role="alert" hidden></p>'
       + '<div class="row"><button type="button" class="btn" data-min="save" id="mn-save">チェックしたものを登録</button>'
       + '<button type="button" class="btn ghost" data-min="back">議事録に戻る</button>'
-      + '<button type="button" class="btn ghost" data-action="close-dialog">閉じる</button></div>');
+      + '<button type="button" class="btn ghost" data-action="close-dialog">閉じる</button></div></div>');
     if (keepScroll) $("dlg-body").scrollTop = top;
   }
   /** 画面の入力を draft に写す */
@@ -491,7 +505,8 @@
       const get = function (cls, key) { const n = el.querySelector(cls); if (n) c[key] = n.value.trim(); };
       c.on = el.querySelector(".mn-chk").checked;
       get(".mn-target", "target"); get(".mn-name", "name"); get(".mn-area", "area"); get(".mn-cat", "cat"); get(".mn-nt", "nextText");
-      get(".mn-nd", "nextDue"); get(".mn-ball", "ball"); get(".mn-ms", "ms"); get(".mn-note", "note");
+      get(".mn-nd", "nextDue"); get(".mn-ball", "ball"); get(".mn-note", "note");
+      c.ms = Rows.raw(el.querySelector(".mn-ms")); c.costs = Rows.raw(el.querySelector(".mn-costs"));
       el.querySelectorAll(".mn-tt").forEach(function (n) { c.tasks[n.dataset.i].title = n.value.trim(); });
       el.querySelectorAll(".mn-tw").forEach(function (n) { c.tasks[n.dataset.i].assignee = n.value; });
       el.querySelectorAll(".mn-td").forEach(function (n) { c.tasks[n.dataset.i].due = n.value; });
@@ -504,7 +519,7 @@
 
   /* ---------- 登録 ---------- */
   /** 確認した内容を、項目に重ねる（やり直しても二重にならないように、ID と名前で突き合わせる） */
-  function merge(it, c, ms, isNew) {
+  function merge(it, c, got, isNew) {
     if (c.nextText || c.nextDue) it.next = { text: c.nextText || (it.next && it.next.text) || "", due: c.nextDue || (!c.nextText && it.next && it.next.due) || null };
     if (c.ball) it.ball = c.ball;
     it.tasks = it.tasks || [];
@@ -515,11 +530,20 @@
       else it.tasks.push({ id: t.id, title: t.title, assignee: t.assignee || null, due: t.due || null, status: "todo" });
     });
     it.ms = it.ms || [];
-    ms.forEach(function (m) {
+    got.ms.forEach(function (m) {
       const cur = it.ms.find(function (e) { return norm(e[0]) === norm(m[0]); });
       if (cur) { cur[1] = m[1]; cur[2] = m[2]; } else it.ms.push(m);
     });
     it.ms.sort(function (a, b) { return a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0; });
+    if (got.costs.length) {
+      const old = Rows.costsOf(it);                   // 補足項目に書いてあった金額は、明細に移してから足す
+      it.costs = clone(old.costs);
+      if (old.moved) { if (Object.keys(old.fields).length) it.fields = old.fields; else delete it.fields; }
+      got.costs.forEach(function (n) {
+        const i = it.costs.findIndex(function (e) { return norm(e.name) === norm(n.name); });
+        if (i >= 0) it.costs[i] = n; else it.costs.push(n);
+      });
+    }
     if (c.note && (it.note || "").indexOf(c.note) < 0) it.note = (it.note && !isNew ? it.note + "\n" : "") + c.note;
   }
   async function save() {
@@ -528,14 +552,14 @@
     if (draft.project !== ctx.store.state.project) return ui.err("mn-err", "案件が切り替わっています。元の案件に戻してから登録してください");
     const cards = draft.cards.filter(function (c) { return c.on; }), files = draft.files.filter(function (f) { return f.on; });
     if (!cards.length && !files.length) return ui.err("mn-err", "登録するものに、チェックを付けてください");
-    const msOf = {};
+    const gotOf = {};
     for (let i = 0; i < cards.length; i++) {
       const c = cards[i], who = "「" + (c.name || "名前なし") + "」";
       if (!c.target && !c.name) return ui.err("mn-err", "名前が空の項目があります");
       if (!c.target && !c.area) return ui.err("mn-err", who + "の領域を選んでください");
-      const r = ui.parseMs(c.ms);
-      if (r.error) return ui.err("mn-err", who + "の" + r.error);
-      msOf[c.id] = r.value;
+      const el = document.querySelector('[data-card="' + c.id + '"]'), ms = Rows.read(el.querySelector(".mn-ms")), costs = ms.error ? ms : Rows.read(el.querySelector(".mn-costs"));
+      if (costs.error) return ui.err("mn-err", who + "：" + costs.error);
+      gotOf[c.id] = { ms: ms.value, costs: costs.value };
     }
     for (let i = 0; i < files.length; i++) {
       if (!files[i].to) return ui.err("mn-err", "「" + files[i].label + "」を当てこむ項目を選んでください");
@@ -552,13 +576,13 @@
         return out[id];
       };
       cards.forEach(function (c) {
-        if (c.target) { merge(pick(c.target), c, msOf[c.id], false); return; }
-        if (findItem(c.id)) { merge(pick(c.id), c, msOf[c.id], false); return; } // 前回の登録が途中まで届いていた
+        if (c.target) { merge(pick(c.target), c, gotOf[c.id], false); return; }
+        if (findItem(c.id)) { merge(pick(c.id), c, gotOf[c.id], false); return; } // 前回の登録が途中まで届いていた
         const area = ctx.BASE.meta.areas.find(function (a) { return a.id === c.area; });
         if (!area) throw new Error("「" + c.name + "」の領域が、この案件にありません");
         no += 1;
         const it = { id: c.id, no: no, area: area.id, name: c.name, cat: c.cat, stages: area.stages.map(function () { return "todo"; }), tasks: [], ms: [], next: null };
-        merge(it, c, msOf[c.id], true);
+        merge(it, c, gotOf[c.id], true);
         out[c.id] = it;
       });
       files.forEach(function (f) {

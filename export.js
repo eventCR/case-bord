@@ -8,22 +8,29 @@
   const XLSX_URL = "xlsx.core.min.js";
 
   function tables(ctx) {
+    const Rows = window.BoardRows;
     const E = ctx.E, P = ctx.P, areas = ctx.BASE.meta.areas;
     const area = function (id) { return areas.find(function (a) { return a.id === id; }) || { name: id || "", stages: [] }; };
     const pn = function (id) { return id && P[id] ? P[id].name : ""; };
     const prio = { high: "高", mid: "中", low: "低" };
     const items = ctx.items;
 
-    const itemRows = [["No", "領域", "種類", "名前", "優先度", "ボール", "現在の工程", "各工程の状態", "次にやること", "次の期限", "入稿日", "タスク（完了/全体）", "サイズ・補足", "メモ"]];
+    const itemRows = [["No", "領域", "種類", "名前", "優先度", "ボール", "現在の工程", "各工程の状態", "次にやること", "次の期限", "入稿日", "タスク（完了/全体）", "サイズ・補足", "メモ", "金額（合計）"]];
+    const costRows = [["項目No", "領域", "項目", "品目", "計算", "単価", "個数", "単位", "金額"]];
     items.forEach(function (it) {
       const a = area(it.area);
       const cur = it.cancelled ? "取りやめ" : it.cur === null ? "完了" : a.stages[it.cur] || "";
       const stages = it.stages.map(function (s, i) { return (a.stages[i] || "") + ":" + E.STATUS[s]; }).join(" / ");
-      const extra = [it.size].concat(Object.keys(it.fields || {}).map(function (k) { return k + "：" + it.fields[k]; })).filter(Boolean).join(" / ");
+      const cost = Rows.costsOf(it), sum = Rows.total(cost.costs).sum; // 以前の書き方の金額も、明細として出す
+      cost.costs.forEach(function (c) {
+        const v = Rows.amount(c), z = function (n) { return n == null ? "" : n; };
+        costRows.push([z(it.no), a.name, it.name, c.name || "", c.mode === "set" ? "一式" : "単価×個数", z(c.price), z(c.qty), c.unit || "", z(v)]);
+      });
+      const extra = [it.size].concat(Object.keys(cost.fields).map(function (k) { return k + "：" + cost.fields[k]; })).filter(Boolean).join(" / ");
       itemRows.push([
         it.no == null ? "" : it.no, a.name, it.cat || "", it.name, prio[it.priority] || "", pn(it.ball), cur, stages,
         it.next ? it.next.text : "", it.next && it.next.due ? it.next.due : "", it.submitDay != null ? E.toIso(it.submitDay) : "",
-        it.progress.total ? it.progress.done + "/" + it.progress.total : "", extra, it.note || ""
+        it.progress.total ? it.progress.done + "/" + it.progress.total : "", extra, it.note || "", sum === null ? "" : sum
       ]);
     });
 
@@ -43,7 +50,7 @@
     const memberRows = [["名前", "役職", "所属", "想定の権限"]];
     Object.keys(P).forEach(function (k) { memberRows.push([P[k].name, P[k].title || "", P[k].org || "", E.PERMS[P[k].perm] || ""]); });
 
-    return { "項目": itemRows, "タスク": taskRows, "日程": msRows, "メンバー": memberRows };
+    return { "項目": itemRows, "タスク": taskRows, "日程": msRows, "金額": costRows, "メンバー": memberRows };
   }
 
   /* ---------- 保存（Claude の downloads、無ければブラウザ標準） ---------- */

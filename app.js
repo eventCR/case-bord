@@ -24,6 +24,7 @@
   const holidays = [];
   const ui = { tab: "schedule", area: "all", taskBy: "item", filter: { cat: "all", person: "all", title: "all", sort: "std", showFinished: false } };
   if (location.hash && /^#(schedule|items|ball|tasks|members)$/.test(location.hash)) ui.tab = location.hash.slice(1);
+  const Rows = window.BoardRows;
   let viewing = null;
 
   /** 共有データから、派生値つきの一覧を作る */
@@ -45,9 +46,19 @@
   };
   const PRIO = { high: "高", mid: "中", low: "低" };
   const prioChip = function (it) { return it.priority ? '<span class="prio ' + it.priority + '">優先度 ' + PRIO[it.priority] + "</span>" : ""; };
-  const fieldsRow = function (it) {
+  const fieldsRow = function (it, plain) {
     const k = it.fields ? Object.keys(it.fields) : [];
-    return k.length ? '<div class="fields">' + k.map(function (n) { return "<span><b>" + esc(n) + "：</b>" + esc(it.fields[n]) + "</span>"; }).join("") + "</div>" : "";
+    const cost = !plain && Array.isArray(it.costs) && it.costs.length ? "<span><b>金額：</b>" + esc(Rows.totalText(it.costs)) + (it.costs.length > 1 ? "（" + it.costs.length + "品目）" : "") + "</span>" : "";
+    return k.length || cost ? '<div class="fields">' + cost + k.map(function (n) { return "<span><b>" + esc(n) + "：</b>" + esc(it.fields[n]) + "</span>"; }).join("") + "</div>" : "";
+  };
+
+  /** 金額の明細（詳細の画面） */
+  const costTable = function (it) {
+    if (!Array.isArray(it.costs) || !it.costs.length) return "";
+    return '<h4>金額</h4><div style="overflow:auto"><table class="tbl cost"><thead><tr><th>品目</th><th>単価</th><th>個数</th><th>金額</th></tr></thead><tbody>' + it.costs.map(function (c) {
+      const a = Rows.amount(c), n = function (v) { return v == null ? "未定" : v.toLocaleString("ja-JP"); };
+      return "<tr><td>" + esc(c.name || "（品目なし）") + "</td>" + (c.mode === "set" ? '<td colspan="2">一式</td>' : "<td>" + n(c.price) + "</td><td>" + n(c.qty) + esc(c.unit || "") + "</td>") + "<td>" + (a === null ? "未定" : esc(Rows.yen(a))) + "</td></tr>";
+    }).join("") + '</tbody><tfoot><tr><th colspan="3">合計</th><td>' + esc(Rows.totalText(it.costs)) + "</td></tr></tfoot></table></div>";
   };
 
   /** 資料リンク（https のみ） */
@@ -361,7 +372,8 @@
       + pipe(it)
       + (it.next ? '<div class="nextbox"><b>次：</b>' + esc(it.next.text) + " " + dueChip(it.due, "期限 ") + (it.wait ? '<br><span class="note">' + esc(it.wait) + "</span>" : "") + "</div>" : "")
       + (it.size ? '<div class="sizebox"><b>サイズ：</b>' + esc(it.size) + "</div>" : "")
-      + fieldsRow(it)
+      + fieldsRow(it, true)
+      + costTable(it)
       + linksRow(it)
       + '<label class="field">ボールの持ち主<select data-ballsel="' + esc(it.id) + '"' + (cw ? "" : " disabled") + ">" + opts + "</select></label>"
       + "<h4>タスク</h4>" + tasks
@@ -514,6 +526,7 @@
       if (kind === "xlsx") { toast("Excel を作っています…"); r = await Exporter.xlsx(ctx); }
       else if (kind === "csv-items") r = await Exporter.csv(ctx, "項目");
       else if (kind === "csv-tasks") r = await Exporter.csv(ctx, "タスク");
+      else if (kind === "csv-costs") r = await Exporter.csv(ctx, "金額");
       else if (kind === "json") r = await Exporter.json(ctx);
       if (r && r.status === "saved") toast("書き出しました");
     } catch (e) {
@@ -523,9 +536,13 @@
   }
 
   let toastTimer;
+  /** 画面の上に、結果を出す。できた（緑）・できなかった（赤）は、文から見分ける */
   function toast(msg, keep) {
-    const t = $("toast"); t.textContent = msg; t.hidden = false;
-    clearTimeout(toastTimer); if (!keep) toastTimer = setTimeout(function () { t.hidden = true; }, 2800);
+    const t = $("toast"), ng = /ませんでした|権限|ものがあります/.test(msg), ok = !ng && !keep && /ました/.test(msg);
+    ($("dlg").open ? $("dlg") : document.body).appendChild(t); // 開いている画面の後ろに隠れないように、その中に置く
+    t.className = "toast" + (ng ? " ng" : ok ? " ok" : "");
+    t.textContent = (ng ? "！ " : ok ? "✓ " : "") + msg; t.hidden = false;
+    clearTimeout(toastTimer); if (!keep) toastTimer = setTimeout(function () { t.hidden = true; }, ng ? 8000 : 4000);
   }
 
   /* ---------- 共有データの受け取り ---------- */
@@ -628,12 +645,12 @@
     toast("ボールを渡しました");
   });
 
-  $("dlg").addEventListener("close", function () { viewing = null; });
+  $("dlg").addEventListener("close", function () { viewing = null; if (!$("dlg").open) document.body.appendChild($("toast")); });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") document.querySelectorAll(".menu .menu-list").forEach(function (l) { l.hidden = true; }); });
   window.addEventListener("hashchange", function () { const h = location.hash.slice(1); if (/^(schedule|items|ball|tasks|members)$/.test(h)) { ui.tab = h; render(); } });
 
   const ctx = {
-    E: E, BASE: BASE, P: P, store: store, today: today, toast: toast, render: render, openItem: openItem,
+    E: E, BASE: BASE, P: P, store: store, today: today, toast: toast, render: render, openItem: openItem, leaveView: function () { viewing = null; },
     isAdmin: isAdmin, canWrite: canWrite, allItems: currentItems, beginSwitch: beginSwitch, endSwitch: endSwitch,
     currentArea: function () { return ui.area; },
     demo: function () { return window.BOARD_DATA; }

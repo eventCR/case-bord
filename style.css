@@ -220,7 +220,9 @@ dialog::backdrop { background: rgba(10, 18, 22, .55); }
 .mslist .d { width: 3.2em; color: var(--muted); font-variant-numeric: tabular-nums; }
 .mslist li.past { opacity: .5; }
 
-.toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--ink); color: var(--surface); padding: 8px 16px; border-radius: 6px; font-size: 13px; z-index: 60; max-width: 90vw; }
+.toast { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); background: var(--ink); color: var(--surface); padding: 12px 22px; border-radius: 8px; font-size: 15px; font-weight: 700; z-index: 60; width: max-content; max-width: 90vw; box-shadow: 0 6px 24px rgba(0,0,0,.3); }
+.toast.ok { background: #2f7a52; color: #fff; }
+.toast.ng { background: #b3382c; color: #fff; }
 
 @media (prefers-reduced-motion: no-preference) { .tabs button, .btn, .mini { transition: background .12s, border-color .12s, opacity .12s; } }
 
@@ -352,6 +354,39 @@ fieldset.projs legend { font-size: 12px; font-weight: 700; color: var(--muted); 
 /* ダイアログの中の表や選択欄が、高さ不足でつぶれないようにする */
 .dlg-body > * { flex-shrink: 0; }
 
+/* 編集画面：いつも見えるボタンの列と、見出し */
+.dlg-foot { position: sticky; bottom: -18px; z-index: 2; margin: 6px -16px -18px; padding: 10px 16px 14px; background: var(--surface); border-top: 1px solid var(--line); }
+.dlg-foot .err { margin: 0 0 8px; }
+.dlg-foot .row { margin-top: 0; }
+.dlg-body h4.sec { font-size: 13px; color: var(--ink); margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--line); }
+
+/* ---------- 1つずつ足す欄（rows.js） ---------- */
+.rl { display: flex; flex-direction: column; gap: 8px; }
+.rl-list { display: flex; flex-direction: column; gap: 8px; }
+.rl-list:empty { display: none; }
+.rl-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.rl-row input, .rl-row select { font-size: 13px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; flex: 1 1 110px; min-width: 0; box-sizing: border-box; }
+.rl-row input.w3 { flex: 3 1 170px; }
+.rl-row input[type=date] { flex: 0 1 145px; }
+.rl-row select { flex: 0 1 112px; }
+.rl-row input:focus-visible, .rl-row select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.rl-row input.bad { border-color: var(--warn); background: var(--warn-soft); }
+.rl-row i { font-style: normal; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.rl-row .rl-del { padding: 4px 9px; color: var(--muted); }
+.rl-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.rl-total { margin: 0; font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; }
+.rl-costs .rl-row { border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+.rl-costs .rl-del { order: 1; }
+.rl-unit, .rl-set { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex: 1 1 100%; order: 2; }
+.rl-row input.n { text-align: right; flex: 0 1 130px; font-variant-numeric: tabular-nums; }
+.rl-row input.s { flex: 0 1 72px; }
+.rl-sum { margin-left: auto; font-size: 13px; font-variant-numeric: tabular-nums; }
+.m-unit .rl-set, .m-set .rl-unit { display: none; }
+.rl.flow .rl-list { flex-direction: row; flex-wrap: wrap; }
+.rl.flow .rl-row { flex: 0 1 auto; flex-wrap: nowrap; }
+.tbl.cost td:nth-last-child(-n+3), .tbl.cost tfoot td { text-align: right; font-variant-numeric: tabular-nums; }
+.tbl.cost td:first-child { text-align: left; }
+
 /* 案件で使う領域の選択 */
 fieldset.areapick { flex-direction: row; flex-wrap: wrap; gap: 4px 16px; max-height: none; text-align: left; }
 
@@ -394,3 +429,7 @@ fieldset.areapick { flex-direction: row; flex-wrap: wrap; gap: 4px 16px; max-hei
 mark.ok { background: var(--ok-soft); color: var(--ok); font-weight: 700; }
 .mn-warnbox ol { margin: 6px 0 0; padding-left: 22px; }
 .mn-warnbox { border: 1px solid var(--soon); background: var(--soon-soft); border-radius: 8px; padding: 8px 12px; font-size: 13px; }
+.tbl.cost th:not(:first-child) { text-align: right; }
+.rl-materials .rl-row select { flex-basis: 150px; }
+.rl-costs .rl-row input.w3 { flex-basis: 105px; }
+@media (max-width: 480px) { .rl-row input.n { flex-basis: 92px; } .rl-row input.s { flex-basis: 56px; } }
