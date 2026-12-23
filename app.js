@@ -202,7 +202,7 @@
       const off = E.isOffDay(n, holidays);
       const d = new Date(n * E.DAY);
       const mark = n === o || d.getUTCDate() === 1 || E.weekday(n) === 1;
-      cells += '<div class="g-cell' + (off ? " off" : "") + (mark ? " mark" : "") + '" style="left:' + x(n) + "px;width:" + u + 'px">' + (mark ? E.fmtMD(n) : d.getUTCDate()) + "<br>" + "日月火水木金土"[E.weekday(n)] + "</div>";
+      cells += '<div class="g-cell' + (off ? " off" : "") + (mark ? " mark" : "") + (n === today ? " today" : "") + '"' + (n === today ? ' aria-current="date" title="今日"' : "") + ' style="left:' + x(n) + "px;width:" + u + 'px">' + (mark || n === today ? E.fmtMD(n) : d.getUTCDate()) + "<br>" + "日月火水木金土"[E.weekday(n)] + "</div>";
       if (off) offs += '<div class="g-off" style="left:' + x(n) + "px;width:" + u + 'px"></div>';
     }
     events.forEach(function (v) { offs += '<div class="g-event" style="left:' + x(v.s) + "px;width:" + (v.e - v.s + 1) * u + 'px"></div>'; });
@@ -244,12 +244,12 @@
         rows += itemRow(it);
       });
     });
-    const line = today >= o && today <= end ? '<div class="g-today" style="left:' + (x(today) + u / 2) + 'px" title="今日"></div>' : "";
+    const line = today >= o && today <= end ? '<div class="g-today" style="left:' + x(today) + "px;width:" + u + 'px"></div>' : "";
     $("f-count").textContent = list.length + " / " + all.length + " 件";
     return foldControls() + '<div class="gantt"><div class="g-inner" style="width:calc(var(--lw) + ' + W + 'px)">'
       + '<div class="g-row head"><div class="g-label" style="color:var(--muted)">項目（点の色＝いまのボール）</div><div class="g-track" style="width:' + W + 'px">' + cells + "</div></div>"
       + '<div style="position:relative">' + rows + '<div style="position:absolute;left:var(--lw);top:0;bottom:0;width:' + W + 'px;pointer-events:none">' + line + "</div></div></div></div>"
-      + '<p class="note">◇ 仕様提供　● 提案・提出　○ お戻し　■ 発注　◆ 入稿・締切　▲ 納品　青い帯＝デザインの往復　橙の帯＝入稿データ作成　赤い縦線＝今日　ピンクの帯＝本番　グレー＝土日・祝日。領域の見出しを押すと折りたためます。</p>';
+      + '<p class="note">◇ 仕様提供　● 提案・提出　○ お戻し　■ 発注　◆ 入稿・締切　▲ 納品　青い帯＝デザインの往復　橙の帯＝入稿データ作成　赤い列＝今日　ピンクの帯＝本番　グレー＝土日・祝日。領域の見出しを押すと折りたためます。</p>';
   }
 
   /* ---------- 画面4: タスク ---------- */

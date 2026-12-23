@@ -281,6 +281,12 @@
   }
 
   /* ---------- 設定（管理者） ---------- */
+  /** 領域ごとの項目数（完了・取りやめも含む） */
+  function areaCounts() {
+    const n = {};
+    ctx.BASE.items.forEach(function (i) { n[i.area] = (n[i.area] || 0) + 1; });
+    return n;
+  }
   function openSettings() {
     if (!guard(true)) return;
     const B = ctx.BASE;
@@ -288,6 +294,8 @@
     const matTxt = B.materials.map(function (m) { return m.cat + " | " + m.label + " | " + (m.url || ""); }).join("\n");
     openDialog("案件の設定",
       '<label class="field">案件の名前<input id="st-title" value="' + esc(B.meta.title) + '"></label>'
+      + areaPick(areaChoices(B.meta.areas), function (id) { return B.meta.areas.some(function (a) { return a.id === id; }); }, areaCounts())
+      + '<p class="note" style="margin:0">項目が入っている領域は、外せません。</p>'
       + '<label class="field">ボードの URL（期限メールの末尾に載せる。https:// から）<input id="st-url" value="' + esc(B.meta.url || "") + '"></label>'
 
       + '<label class="field">休日（カンマ区切り。例 2026-12-23, 2027-01-01。土日は自動）<input id="st-hol" value="' + esc((B.meta.holidays || []).join(", ")) + '"></label>'
@@ -316,9 +324,12 @@
       if (p[2] && !/^https:\/\//.test(p[2])) return err("st-err", "共通資料の" + (j + 1) + "行目：URL は https:// から始めてください");
       materials.push({ cat: p[0], label: p[1], url: p[2] || null });
     }
+    const counts = areaCounts(), choices = areaChoices(ctx.BASE.meta.areas), picked = pickedAreas("dlg-body", choices);
+    const areas = choices.filter(function (a) { return counts[a.id] || picked.indexOf(a) >= 0; }); // 開いている間に項目が増えた領域も残す
+    if (!areas.length) return err("st-err", "使う領域を、1つ以上選んでください");
     const url = $("st-url").value.trim();
     if (url && !/^https:\/\//.test(url)) return err("st-err", "ボードの URL は https:// から始めてください");
-    const meta = Object.assign({}, ctx.BASE.meta, { title: $("st-title").value.trim() || "案件ボード", holidays: hol, updated: E.toIso(ctx.today) });
+    const meta = Object.assign({}, ctx.BASE.meta, { title: $("st-title").value.trim() || "案件ボード", areas: areas, holidays: hol, updated: E.toIso(ctx.today) });
     if (url) meta.url = url; else delete meta.url;
     try { await ctx.store.setConfig({ meta: meta, events: events, materials: materials }); closeDialog(); ctx.toast("保存しました"); }
     catch (e) { failToast(e); }
@@ -441,13 +452,29 @@
   }
 
   /* ---------- 案件の作成・管理（管理者） ---------- */
+  /** 使う領域のチェック欄。locked は、項目があるため外せない領域の ID → 件数 */
+  function areaPick(areas, checked, locked) {
+    return '<fieldset class="projs areapick"><legend>使う領域</legend>' + areas.map(function (a) {
+      const n = locked && locked[a.id];
+      return '<label class="check"><input type="checkbox" class="pj-area" value="' + esc(a.id) + '" ' + (checked(a.id) ? "checked" : "") + (n ? " disabled" : "") + '> <i class="dot" style="--c:' + esc(a.color) + '"></i>' + esc(a.name) + (n ? "（" + n + "件）" : "") + "</label>";
+    }).join("") + "</fieldset>";
+  }
+  function pickedAreas(rootId, areas) {
+    const on = Array.prototype.map.call($(rootId).querySelectorAll(".pj-area:checked"), function (c) { return c.value; });
+    return areas.filter(function (a) { return on.indexOf(a.id) >= 0; });
+  }
+  /** 選べる領域：標準の5つ。cur があれば、その案件の設定（工程など）を優先し、独自の領域も足す */
+  function areaChoices(cur) {
+    const std = ctx.store.blankConfig("").meta.areas, own = clone(cur || []);
+    return std.map(function (a) { return own.find(function (o) { return o.id === a.id; }) || a; })
+      .concat(own.filter(function (o) { return !std.some(function (a) { return a.id === o.id; }); }));
+  }
   function openProjectNew() {
     if (!guard(true)) return;
-    const hasAreas = ctx.BASE.meta.areas.length > 0 && ctx.store.state.project;
     openDialog("新しい案件を作る",
       '<label class="field">案件の名前<input id="pj-name" autocomplete="off" placeholder="例：春のフェス2027"></label>'
-      + (hasAreas ? '<label class="check"><input id="pj-copy" type="checkbox" checked> いまの案件の「領域・工程」の設定を引き継ぐ</label>' : "")
-      + '<p class="note" style="margin:0">引き継がない場合は、制作物・発注物・進行・運営・会場の5つの領域で始まります。メンバーと項目は、空で始まります。</p>'
+      + areaPick(areaChoices(ctx.BASE.meta.areas), function () { return true; })
+      + '<p class="note" style="margin:0">使わない領域は、チェックを外してください。あとから「設定」で変えられます。メンバーと項目は、空で始まります。</p>'
       + '<p class="err" id="pj-err" hidden></p>'
       + '<div class="row"><button type="button" class="btn" data-action="project-create">作る</button><button type="button" class="btn ghost" data-action="close-dialog">キャンセル</button></div>');
     $("pj-name").focus();
@@ -458,7 +485,8 @@
     if (!name) return err("pj-err", "案件の名前を入れてください");
     if (name.length > 60) return err("pj-err", "案件の名前は60文字までです");
     const cfg = ctx.store.blankConfig(name);
-    if ($("pj-copy") && $("pj-copy").checked) cfg.meta.areas = JSON.parse(JSON.stringify(ctx.BASE.meta.areas));
+    cfg.meta.areas = pickedAreas("dlg-body", areaChoices(ctx.BASE.meta.areas));
+    if (!cfg.meta.areas.length) return err("pj-err", "使う領域を、1つ以上選んでください");
     try { closeDialog(); ctx.beginSwitch(); await ctx.store.createProject(name, cfg); ctx.toast("「" + name + "」を作りました。メンバーを追加してください"); }
     catch (e) { ctx.endSwitch(); failToast(e); }
   }
@@ -541,6 +569,8 @@
     return '<div class="panel empty-state" id="start-panel"><h2>最初の案件を作る</h2>'
       + '<p>案件の名前を入れてください。あとから、いくつでも追加できます（上のメニュー）。</p>'
       + '<div class="loginform"><label class="field">案件の名前<input id="sp-name" autocomplete="off" placeholder="例：冬のマルシェ"></label>'
+      + areaPick(areaChoices(), function () { return true; })
+      + '<p class="err" id="sp-err" hidden></p>'
       + '<button type="button" class="btn" data-action="start-blank">案件を作って始める</button>'
       + '<button type="button" class="btn ghost" data-action="seed-demo">サンプル案件を入れて試す</button></div>'
       + '<p class="note" id="seed-progress" aria-live="polite">サンプルは架空の内容です。あとから案件ごと削除できます。</p></div>';
@@ -548,7 +578,10 @@
   async function startBlank() {
     if (!guard(true)) return;
     const name = ($("sp-name") && $("sp-name").value.trim()) || "新しい案件";
-    try { ctx.beginSwitch(); await ctx.store.createProject(name, ctx.store.blankConfig(name)); ctx.toast("始めました。メンバーと項目を追加してください"); }
+    const cfg = ctx.store.blankConfig(name);
+    cfg.meta.areas = pickedAreas("start-panel", areaChoices());
+    if (!cfg.meta.areas.length) return err("sp-err", "使う領域を、1つ以上選んでください");
+    try { ctx.beginSwitch(); await ctx.store.createProject(name, cfg); ctx.toast("始めました。メンバーと項目を追加してください"); }
     catch (e) { ctx.endSwitch(); failToast(e); }
   }
   async function seedDemo() {
