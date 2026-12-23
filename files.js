@@ -1,12 +1,11 @@
 /*
  * files.js — ファイルのアップロードと表示。
- * 保存先は、Apps Script を持つアカウントのドライブ。公開リンクは作らず、ログインした人がサーバーを通して読む。
+ * 保存先は、Apps Script を持つアカウントのドライブ。公開リンクは作らず、ログインした人がサーバーを通して読む。中身の表示は preview.js。
  */
 (function () {
   "use strict";
   let ctx = null, ui = null;
   const MAX = 10 * 1048576;                                   // サーバーの上限と同じ（1つ）
-  const VIEWABLE = ["image/png", "image/jpeg", "image/gif", "image/webp"]; // ページの中で開く種類。ほかは保存だけ（安全のため）
   const thumbs = {};                                          // 見本画像の控え { ファイルID: dataURL }
   const $ = function (id) { return document.getElementById(id); };
   const esc = function (s) {
@@ -66,7 +65,7 @@
   /* ---------- 表示 ---------- */
   function tile(f) {
     const del = ctx.isAdmin() || (f.mine && ctx.canWrite());
-    return '<div class="bf-tile"><button type="button" class="bf-open" data-bf="open" data-id="' + esc(f.id) + '" title="' + esc(f.name) + '">'
+    return '<div class="bf-tile"><button type="button" class="bf-open" data-bf="open" data-id="' + esc(f.id) + '" title="' + esc(f.name) + ' を表示">'
       + (f.thumb ? '<img alt="" data-thumb="' + esc(f.id) + '"' + (thumbs[f.id] ? ' src="' + esc(thumbs[f.id]) + '"' : "") + ">" : '<span class="bf-ext">' + esc((/\.([a-z0-9]{1,5})$/i.exec(f.name) || ["", "FILE"])[1].toUpperCase()) + "</span>")
       + '<span class="bf-name">' + esc(f.name) + '</span></button><span class="note">' + sizeText(f.size) + "</span>"
       + (del ? '<button type="button" class="btn ghost small danger" data-bf="del" data-id="' + esc(f.id) + '" aria-label="' + esc(f.name) + ' を削除">削除</button>' : "") + "</div>";
@@ -107,25 +106,36 @@
   }
 
   /* ---------- 開く・保存・削除 ---------- */
+  let turn = 0;                                               // 読んでいる間に閉じたり、別のファイルを開いたりしたら、前のものは捨てる
   async function open(id) {
     const f = list(function (x) { return x.id === id; })[0];
     if (!f) return;
-    ctx.toast("開いています…");
-    let r;
-    try { r = await ctx.store.getFile(id); } catch (e) { ctx.toast("開けませんでした：" + (e.message || "")); return; }
-    const bin = atob(r.data), a = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
-    const view = VIEWABLE.indexOf(r.type) >= 0;
-    const url = URL.createObjectURL(new Blob([a], { type: view ? r.type : "application/octet-stream" }));
-    if (!view) { download(url, r.name); setTimeout(function () { URL.revokeObjectURL(url); }, 10000); ctx.toast("ダウンロードしました"); return; }
+    const me = ++turn, urls = [];
+    const keep = function (blob) { const u = URL.createObjectURL(blob); urls.push(u); return u; };
     let d = $("bf-view");
     if (!d) { d = document.createElement("dialog"); d.id = "bf-view"; document.body.appendChild(d); }
-    d.innerHTML = '<div class="row"><b class="bf-name"></b><button type="button" class="btn ghost small" data-bf="save">ダウンロード</button><button type="button" class="btn ghost small" data-bf="close">閉じる</button></div><img alt="">';
-    d.querySelector("b").textContent = r.name;
-    d.querySelector("img").src = url; d.querySelector("img").alt = r.name;
-    d.dataset.name = r.name;
-    d.onclose = function () { URL.revokeObjectURL(url); d.innerHTML = ""; };
+    d.innerHTML = '<div class="pv-head"><b class="bf-name"></b><a class="btn ghost small" data-pv="tab" target="_blank" hidden>別のタブで開く</a><button type="button" class="btn ghost small" data-bf="save" disabled>ダウンロード</button><button type="button" class="btn small" data-bf="close">閉じる</button></div><p class="note" data-pv="note" hidden></p><div data-pv="box" class="pv"><p class="pv-msg" role="status">読み込んでいます…</p></div>';
+    const at = function (k) { return d.querySelector('[data-pv="' + k + '"]'); }, box = at("box"), note = at("note"), tab = at("tab"), save = d.querySelector('[data-bf="save"]');
+    const say = function (t) { box.className = "pv"; box.innerHTML = '<p class="pv-msg" role="status"></p>'; box.firstChild.textContent = t; };
+    d.querySelector("b").textContent = f.name; d.querySelector("b").title = f.name;
+    d.onclose = function () { turn += 1; d.innerHTML = ""; setTimeout(function () { urls.forEach(function (u) { URL.revokeObjectURL(u); }); }, 10000); };
     if (!d.open) d.showModal();
+    let r;
+    try { r = await ctx.store.getFile(id); } catch (e) { if (me === turn) say("開けませんでした：" + (e.message || "")); return; }
+    if (me !== turn) return;
+    const bin = atob(r.data), a = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+    save.disabled = false;
+    save.onclick = function () { download(keep(new Blob([a], { type: "application/octet-stream" })), r.name); };
+    const work = document.createElement("div");
+    let out;
+    try { out = await window.BoardPreview.show(work, { name: r.name, type: r.type, bytes: a }, keep); }
+    catch (e) { if (me === turn) say((/[ぁ-ん]/.test(e.message || "") ? e.message : "中身を読み取れませんでした") + "。「ダウンロード」を押して、パソコンのアプリで開いてください。"); return; }
+    if (me !== turn) { urls.forEach(function (u) { URL.revokeObjectURL(u); }); return; }
+    if (!out) { say("この種類のファイル" + (/\.[a-z0-9]+$/i.test(r.name) ? "（" + r.name.split(".").pop() + "）" : "") + "は、画面の中では表示できません。「ダウンロード」を押して、パソコンのアプリで開いてください。"); return; }
+    box.className = work.className; box.replaceChildren.apply(box, Array.from(work.childNodes));
+    if (out.note) { note.textContent = out.note; note.hidden = false; }
+    if (out.tab) { tab.href = out.tab; tab.hidden = false; }
   }
   function download(url, name) {
     const a = document.createElement("a");
@@ -145,7 +155,6 @@
     if (a === "open") open(b.dataset.id);
     else if (a === "del") remove(b.dataset.id);
     else if (a === "close") d.close();
-    else if (a === "save") download(d.querySelector("img").src, d.dataset.name);
   });
   document.addEventListener("change", async function (e) {
     const t = e.target;

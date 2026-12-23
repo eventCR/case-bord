@@ -56,7 +56,7 @@
   const isDate = function (v) { return E.dayNumber(v) !== null; };
   const https = function (v) { return /^https:\/\/\S+$/.test(v); };
   const CATS = ["提案資料", "進行資料", "入稿フォーマット"];
-  const FIELD_NAMES = ["発注先", "納品先", "担当者", "連絡先", "素材", "色", "部数", "数量"];
+  const FIELD_NAMES = ["使用箇所", "形式", "部数", "加工・仕上げ", "見積への反映", "入稿データの場所", "発注先", "担当者", "連絡先", "素材", "色", "数量"];
   const show = function (n) { return typeof n === "number" ? n.toLocaleString("ja-JP", { maximumFractionDigits: 4 }) : n == null ? "" : n; };
 
   const TYPES = {
@@ -90,7 +90,7 @@
     fields: {
       add: "補足を追加", blank: { name: "", value: "" },
       row: function (r) { return inp("name", "名前（例：発注先）", r.name, ' list="rl-names"') + inp("value", "内容", r.value, ' class="w3"'); },
-      empty: function (r) { return !r.name && !r.value; },
+      empty: function (r) { return !r.value && (!r.name || FIELD_NAMES.indexOf(r.name) >= 0); }, // 「いつもの欄」は、書かなければ残さない
       check: function (r) { return r.name ? { value: [r.name, r.value] } : bad("name", "「" + r.value + "」の名前を入れてください（例：発注先）"); },
       same: function (v) { return v[0]; }, sameMsg: "補足項目に、同じ名前が2つあります："
     },
@@ -126,6 +126,18 @@
       check: function (r) { return { value: r.word }; },
       done: function (l) { return l.filter(function (d, i) { return l.indexOf(d) === i; }); },
       paste: function (line) { return line.trim() ? { word: line.trim().slice(0, 60) } : null; }
+    },
+    places: {
+      add: "場所を追加", blank: { name: "", note: "", id: "" },
+      row: function (r) { return inp("name", "場所の名前（例：会場・本社・倉庫）", r.name, ' maxlength="60"') + inp("note", "住所・搬入口など（任意）", r.note, ' class="w3" maxlength="200"') + '<input type="hidden" data-k="id" value="' + esc(r.id) + '">'; },
+      empty: function (r) { return !r.name && !r.note; },
+      check: function (r) {
+        if (!r.name) return bad("name", "場所「" + r.note + "」の名前を入れてください");
+        const v = { id: r.id || window.BoardStore.newId("pl"), name: r.name };
+        if (r.note) v.note = r.note;
+        return { value: v };
+      },
+      same: function (v) { return v.name; }, sameMsg: "場所に、同じ名前が2つあります："
     },
     materials: {
       add: "資料を追加", blank: { cat: CATS[0], label: "", url: "" },
@@ -246,7 +258,11 @@
     list.forEach(function (r) { addRow(box, r, false); });
   });
 
+  /** 欄の行を、まるごと入れ替える */
+  function fill(box, rows) { box = el(box); box.querySelector(".rl-list").innerHTML = rows.map(function (r) { return rowHtml(box.dataset.rl, r); }).join(""); box.dispatchEvent(new Event("input", { bubbles: true })); }
+
   window.BoardRows = {
+    fill: fill,
     init: function (engine) { E = engine; }, html: html, raw: raw, read: read, check: check,
     num: num, yen: yen, amount: amount, total: total, totalText: totalText, costsOf: costsOf
   };

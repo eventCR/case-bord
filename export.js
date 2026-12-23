@@ -7,6 +7,23 @@
   "use strict";
   const XLSX_URL = "xlsx.core.min.js";
 
+  /** 備品リストと当日の表。中身があるものだけ */
+  function dayTables(ctx) {
+    const D = window.BoardDay, out = {}, z = function (v) { return v == null ? "" : v; }, ok = function (v) { return v ? "済" : ""; };
+    const made = D.madeRows().filter(function (m) { return !m.s.off && !m.it.cancelled; }), gear = D.list("gear");
+    if (gear.length) out["備品リスト"] = [["セクション", "備品名", "内容", "数", "単位", "手配", "準備", "当日"]].concat(made.map(function (m) { return ["制作物", m.r.name, m.r.detail, m.r.qty, "", m.r.by, ok(m.r.ready), ok(m.r.seen)]; }), gear.map(function (r) { return [z(r.sec), z(r.name), z(r.detail), z(r.qty), z(r.unit), z(r.by), ok(r.ready), ok(r.seen)]; }));
+    const put = function (name, rows, heads, f) { if (rows.length) out[name] = [heads].concat(rows.map(f)); };
+    put("プログラム", D.progTimes(D.list("prog")), ["開始", "終了", "長さ（分）", "内容", "詳細", "出演", "ステージ"], function (x) { const r = x.r; return [x.from, x.to, z(r.lap), z(r.name), z(r.detail), z(r.cast), z(r.stage)]; });
+    put("登壇者", D.list("cast"), ["アジェンダ", "名前", "読みがな", "肩書き", "投影資料", "アニメーション", "動画", "動画の音", "比率", "フォントの埋め込み", "PDF", "備考"], function (r) { return ["agenda", "name", "kana", "post", "doc", "anim", "movie", "sound", "ratio", "font", "pdf", "note"].map(function (k) { return z(r[k]); }); });
+    [["当日香盤表", "day"], ["スタッフ香盤表", "shift"]].forEach(function (t) {
+      const cols = D.list("col", t[1]), rows = [];
+      cols.forEach(function (c) { D.list("ent", t[1]).filter(function (e) { return e.col === c.id; }).sort(function (a, b) { return (a.pre ? 0 : 1) - (b.pre ? 0 : 1) || (z(a.from) < z(b.from) ? -1 : 1); }).forEach(function (e) { rows.push([c.name, z(c.who), e.pre ? "前日" : z(e.from), z(e.to), z(e.text)]); }); });
+      put(t[0], rows, ["列", "担当", "開始", "終了", "内容"], function (r) { return r; });
+    });
+    put("スタッフ", D.list("staff"), ["業務内容", "氏名", "種別", "人数", "インカム", "クリアカム", "Tシャツ", "備考"], function (r) { return ["role", "name", "type", "qty", "radio", "clear", "shirt", "note"].map(function (k) { return z(r[k]); }); });
+    return out;
+  }
+
   function tables(ctx) {
     const Rows = window.BoardRows;
     const E = ctx.E, P = ctx.P, areas = ctx.BASE.meta.areas;
@@ -15,11 +32,11 @@
     const prio = { high: "高", mid: "中", low: "低" };
     const items = ctx.items;
 
-    const itemRows = [["No", "領域", "種類", "名前", "優先度", "ボール", "現在の工程", "各工程の状態", "次にやること", "次の期限", "入稿日", "タスク（完了/全体）", "サイズ・補足", "メモ", "金額（合計）"]];
+    const itemRows = [["No", "領域", "種類", "名前", "優先度", "ボール", "現在の工程", "各工程の状態", "次にやること", "次の期限", "入稿日", "タスク（完了/全体）", "サイズ・補足", "メモ", "金額（合計）", "納品元", "納品先", "返送", "返送先", "返送期限", "中止・廃止の理由"]];
     const costRows = [["項目No", "領域", "項目", "品目", "計算", "単価", "個数", "単位", "金額"]];
     items.forEach(function (it) {
       const a = area(it.area);
-      const cur = it.cancelled ? "取りやめ" : it.cur === null ? "完了" : a.stages[it.cur] || "";
+      const cur = it.cancelled ? it.stopText : it.returning ? "返送待ち" : it.cur === null ? "完了" : a.stages[it.cur] || "";
       const stages = it.stages.map(function (s, i) { return (a.stages[i] || "") + ":" + E.STATUS[s]; }).join(" / ");
       const cost = Rows.costsOf(it), sum = Rows.total(cost.costs).sum; // 以前の書き方の金額も、明細として出す
       cost.costs.forEach(function (c) {
@@ -30,7 +47,8 @@
       itemRows.push([
         it.no == null ? "" : it.no, a.name, it.cat || "", it.name, prio[it.priority] || "", it.balls.map(pn).filter(Boolean).join("、"), cur, stages,
         it.next ? it.next.text : "", it.next && it.next.due ? it.next.due : "", it.submitDay != null ? E.toIso(it.submitDay) : "",
-        it.progress.total ? it.progress.done + "/" + it.progress.total : "", extra, it.note || "", sum === null ? "" : sum
+        it.progress.total ? it.progress.done + "/" + it.progress.total : "", extra, it.note || "", sum === null ? "" : sum,
+        it.vendor || "", it.toNames.join("、"), it.ret ? (it.ret.need ? (it.ret.done ? "あり（返送済み）" : "あり") : "なし") : "", it.retNames.join("、"), it.ret && it.ret.due ? it.ret.due : "", it.stop && it.stop.why ? it.stop.why : ""
       ]);
     });
 
@@ -44,13 +62,14 @@
 
     const msRows = [["項目No", "領域", "項目", "日程", "日付", "種類"]];
     items.forEach(function (it) {
-      it.milestones.forEach(function (m) { msRows.push([it.no == null ? "" : it.no, area(it.area).name, it.name, m.label, m.iso, E.KINDS[m.kind] || m.kind]); });
+      it.milestones.forEach(function (m) { msRows.push([it.no == null ? "" : it.no, area(it.area).name, it.name, m.label, m.iso, E.KINDS[m.kind] || (m.kind === "ret" ? "返送" : m.kind)]); });
     });
 
     const memberRows = [["名前", "役職", "所属", "想定の権限"]];
     Object.keys(P).forEach(function (k) { memberRows.push([P[k].name, P[k].title || "", P[k].org || "", E.PERMS[P[k].perm] || ""]); });
 
-    return { "項目": itemRows, "タスク": taskRows, "日程": msRows, "金額": costRows, "メンバー": memberRows };
+    const extra = dayTables(ctx);
+    return Object.assign({ "項目": itemRows, "タスク": taskRows, "日程": msRows, "金額": costRows, "メンバー": memberRows }, extra);
   }
 
   /* ---------- 保存（Claude の downloads、無ければブラウザ標準） ---------- */

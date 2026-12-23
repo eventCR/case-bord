@@ -85,11 +85,38 @@
     const i = item.stages.findIndex(function (s) { return s !== "done" && s !== "na"; });
     return i < 0 ? null : i;
   }
-  function isCancelled(item) { return item.stages.every(function (s) { return s === "na"; }); }
+  /** 中止・廃止。item.stop = { kind, why, on }。全工程が「対象外」のものも、取りやめとして扱う */
+  const STOPS = { stop: "中止", drop: "廃止" };
+  function isCancelled(item) { return !!item.stop || item.stages.every(function (s) { return s === "na"; }); }
+  function stopLabel(item) { return item.stop ? STOPS[item.stop.kind] || STOPS.stop : isCancelled(item) ? "取りやめ" : ""; }
   function isDone(item) {
     return currentStage(item) === null && item.stages.some(function (s) { return s === "done"; });
   }
-  function isFinished(item) { return isDone(item) || isCancelled(item); }
+  /** 納品が終わっていても、返送が残っていれば「終わり」にしない */
+  function isFinished(item) { return isCancelled(item) || (isDone(item) && !returnOpen(item)); }
+
+  /* ---------- 納品元・納品先・返送 ---------- */
+  /** 納品元・納品先を使う領域と、返送を使う領域 */
+  const DELIVERY_AREAS = ["seisaku", "hacchu"], RETURN_AREAS = ["hacchu"];
+  const DEFAULT_PLACES = [{ id: "pl-venue", name: "会場" }, { id: "pl-office", name: "本社" }, { id: "pl-store", name: "倉庫" }];
+  /** 案件に登録した場所。まだ決めていない案件では、会場・本社・倉庫から始める */
+  function placesOf(meta) { return (meta && Array.isArray(meta.places) ? meta.places : DEFAULT_PLACES).map(function (p) { return Object.assign({}, p); }); }
+  function placeNames(ids, places) {
+    return (ids || []).map(function (id) { const p = places.find(function (x) { return x.id === id; }); return p ? p.name : "（消した場所）"; });
+  }
+  /** 返送が残っているか。item.ret = { need, to: [場所のID], due, done } */
+  function returnOpen(item) { return !!(item.ret && item.ret.need && !item.ret.done); }
+  /** 納品元の欄から、伏せるべき社名を取り出す（「A社、B社」「C社（本店）」にも対応） */
+  function vendorNames(v) {
+    const out = [], add = function (s) { s = s.trim(); if (s.length >= 2 && out.indexOf(s) < 0) out.push(s); };
+    const all = String(v || "").normalize("NFKC");
+    [all].concat(all.split(/[、,\/・&\n]/)).forEach(function (s) {
+      add(s);
+      const bare = s.replace(/\([^)]*\)/g, " ").replace(/株式会社|有限会社|合同会社/g, " ").trim();
+      add(bare); add(bare.split(/\s+/)[0]);
+    });
+    return out;
+  }
 
   /**
    * ボールの持ち主。item.ball は、なし＝自動／null＝未設定／"ID"＝1人／["ID", "ID"]＝複数人。
@@ -123,9 +150,9 @@
   }
 
   /** タスクの進み具合 */
-  function taskInfo(task, today) {
-    const dl = deadline(task.due, today);
-    return Object.assign({}, task, { dl: dl, late: task.status !== "done" && dl.level === "over" });
+  function taskInfo(task, today, off) {
+    const dl = deadline(off ? null : task.due, today);
+    return Object.assign({}, task, { dl: dl, off: !!off, open: task.status !== "done" && !off, late: task.status !== "done" && dl.level === "over" });
   }
   function taskProgress(item) {
     const t = item.tasks || [];
@@ -134,21 +161,37 @@
   }
 
   /** 画面用に必要な派生値をまとめて付ける（元データは書き換えない） */
-  function enrich(item, people, today) {
-    const ms = parseMilestones(item);
+  function enrich(item, people, today, places) {
+    const ms = parseMilestones(item), off = isCancelled(item), open = returnOpen(item) && !off, returning = isDone(item) && open;
+    if (item.ret && item.ret.need && dayNumber(item.ret.due) !== null) {
+      ms.push({ label: "返送期限" + (item.ret.done ? "（返送済み）" : ""), iso: item.ret.due, kind: "ret", n: dayNumber(item.ret.due) });
+      ms.sort(function (a, b) { return a.n - b.n; });
+    }
     const cur = currentStage(item);
-    const next = item.next || null;
+    const next = item.next || null, names = places || placesOf(null);
+    const nextDue = deadline(off ? null : next && next.due, today), retDue = deadline(open ? item.ret.due : null, today);
+    // 項目の期限は、「次にやること」と返送の、早いほう。納品まで終わったら、過ぎた「次にやること」は見ない
+    const useNext = nextDue.day !== null && !(returning && nextDue.level === "over");
+    const byRet = open && (!useNext || (retDue.day !== null && retDue.day < nextDue.day)) && (returning || retDue.day !== null);
     return Object.assign({}, item, {
       cur: cur,
       balls: resolveBalls(item, people),
-      done: isDone(item),
-      cancelled: isCancelled(item),
+      done: isDone(item) && !open && !off,
+      returning: returning,
+      cancelled: off,
+      stopText: stopLabel(item),
+      toNames: placeNames(item.to, names),
+      retNames: placeNames(item.ret && item.ret.to, names),
+      retOpen: open,
       finished: isFinished(item),
       milestones: ms,
       nextMs: ms.find(function (m) { return m.n >= today; }) || null,
       submitDay: lastOfKind(ms, "submit"),
-      due: deadline(next && next.due, today),
-      tasks: (item.tasks || []).map(function (t) { return taskInfo(t, today); }),
+      due: byRet ? retDue : nextDue,
+      dueFor: byRet ? "ret" : "next",
+      nextDue: nextDue,
+      retDue: retDue,
+      tasks: (item.tasks || []).map(function (t) { return taskInfo(t, today, off); }),
       progress: taskProgress(item)
     });
   }
@@ -160,7 +203,7 @@
   }
   function filterItems(list, f, people) {
     return list.filter(function (it) {
-      if (!f.showFinished && it.finished) return false;
+      if (!f.showFinished && it.done) return false; // 中止・廃止は、斜線を付けていつも出す
       if (f.area && f.area !== "all" && it.area !== f.area) return false;
       if (f.cat && f.cat !== "all" && it.cat !== f.cat) return false;
       if (f.person && f.person !== "all" && !involves(it, f.person)) return false;
@@ -184,7 +227,7 @@
   function sortItems(list, mode, people) {
     const order = Object.keys(people || {}), cats = [];
     list.forEach(function (i) { if (cats.indexOf(i.cat) < 0) cats.push(i.cat); });
-    const fin = function (i) { return i.finished ? 1 : 0; };
+    const fin = function (i) { return i.cancelled ? 2 : i.finished ? 1 : 0; };
     const no = function (i) { return i.no == null ? 1e6 : i.no; };
     const due = function (i) { return i.due.day == null ? 1e9 : i.due.day; };
     const keys = {
@@ -208,7 +251,9 @@
       return { key: id, list: live.filter(function (i) { return holds(i, id); }) };
     });
     groups.push({ key: null, list: live.filter(function (i) { return !i.balls.some(function (id) { return people[id]; }); }) });
-    if (opts.showFinished) groups.push({ key: "__done", list: list.filter(function (i) { return i.finished; }) });
+    if (opts.showFinished) groups.push({ key: "__done", list: list.filter(function (i) { return i.done; }) });
+    const off = list.filter(function (i) { return i.cancelled; });
+    if (off.length) groups.push({ key: "__stop", list: off });
     return groups;
   }
 
@@ -234,7 +279,7 @@
     const rank = { over: 0, today: 1, soon: 2, ok: 3, none: 4 };
     return Array.from(map.entries()).map(function (e) {
       const arr = e[1].sort(function (a, b) {
-        if ((a.status === "done") !== (b.status === "done")) return a.status === "done" ? 1 : -1;
+        if (a.open !== b.open) return a.open ? -1 : 1;
         return rank[a.dl.level] - rank[b.dl.level] || (a.dl.day || 1e9) - (b.dl.day || 1e9);
       });
       return { key: e[0], tasks: arr };
@@ -261,6 +306,8 @@
     const tasks = [];
     list.forEach(function (it) {
       if (it.finished) return;
+      // 返送は、ボールの持ち主に知らせる。持ち主がいなければ、その項目のタスクの担当に知らせる
+      if (it.retOpen && (it.balls.length ? holds(it, personId) : involves(it, personId))) tasks.push({ title: "返送" + (it.retNames.length ? "（→ " + it.retNames.join("・") + "）" : ""), itemName: it.name, dl: it.retDue, status: "todo" });
       it.tasks.forEach(function (t) {
         if (t.assignee === personId && t.status !== "done") tasks.push(Object.assign({}, t, { itemName: it.name }));
       });
@@ -271,6 +318,12 @@
       soon: tasks.filter(function (t) { return t.dl.diff != null && t.dl.diff >= 0 && t.dl.diff <= soonDays; }),
       open: tasks
     };
+  }
+
+  /** 通知の「いまボールを持っている項目」の1行 */
+  function ballLine(i) {
+    const what = i.dueFor === "ret" ? "返送" : i.next ? i.next.text : "";
+    return i.name + (what ? "：" + what : "") + (i.due.day != null ? "（" + i.due.text + "）" : "");
   }
 
   /* ---------- 検証 ---------- */
@@ -305,6 +358,7 @@
     DAY: DAY, KINDS: KINDS, STATUS: STATUS, TASK_STATUS: TASK_STATUS, PERMS: PERMS, SORTS: SORTS,
     dayNumber: dayNumber, toIso: toIso, fmtMD: fmtMD, weekday: weekday, isOffDay: isOffDay, todayNumber: todayNumber,
     deadline: deadline,
+    STOPS: STOPS, stopLabel: stopLabel, DELIVERY_AREAS: DELIVERY_AREAS, RETURN_AREAS: RETURN_AREAS, placesOf: placesOf, placeNames: placeNames, returnOpen: returnOpen, vendorNames: vendorNames, ballLine: ballLine,
     currentStage: currentStage, isDone: isDone, isCancelled: isCancelled, isFinished: isFinished,
     ballsOf: ballsOf, packBall: packBall, resolveBalls: resolveBalls, holds: holds, prioRank: prioRank, parseMilestones: parseMilestones, taskProgress: taskProgress, enrich: enrich,
     filterItems: filterItems, sortItems: sortItems, groupByBall: groupByBall,

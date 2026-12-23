@@ -16,10 +16,11 @@
     project: null,                   // いま開いている案件の ID
     search: false
   };
-  const raw = { config: null, people: {}, items: {}, files: [] };
+  const raw = { config: null, people: {}, items: {}, files: [], rows: {} };
   let handlers = {}, token = null, version = null, started = false, waiters = [], pollTimer = null, chain = Promise.resolve();
   const TOKEN_KEY = "board.token", PROJECT_KEY = "board.project";
 
+  const OLD_GAS = "Apps Script が古い版のままです。Code.gs と core-engine.gs を貼り替えて、新バージョンでデプロイしてください";
   const clone = function (o) { return JSON.parse(JSON.stringify(o)); };
   const newId = function (prefix) { return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); };
 
@@ -43,7 +44,7 @@
     const c = raw.config || {};
     return {
       meta: c.meta || null, events: c.events || [], materials: c.materials || [], access: c.access || {},
-      people: clone(raw.people), files: clone(raw.files),
+      people: clone(raw.people), files: clone(raw.files), rows: Object.keys(raw.rows).map(function (k) { return clone(raw.rows[k]); }),
       items: Object.keys(raw.items).map(function (k) { return clone(raw.items[k]); })
         .sort(function (a, b) { return (a.no == null ? 9999 : a.no) - (b.no == null ? 9999 : b.no); })
     };
@@ -112,6 +113,10 @@
     raw.files = r.files || [];
     raw.items = {};
     (r.items || []).forEach(function (it) { raw.items[it.id] = it; });
+    raw.rows = {};
+    (r.rows || []).forEach(function (x) { raw.rows[x.id] = x; });
+    state.fill = r.canFill === true;
+    state.rows = Array.isArray(r.rows);            // 備品・当日の画面が使えるか。false は、Code.gs が古い
     state.perms = { isOwner: r.me.role === "admin", isAdmin: r.me.role === "admin", canWrite: r.me.role !== "viewer" };
     state.me = { id: r.me.id, name: r.me.name, role: r.me.role, scope: r.me.scope, person: r.myPerson || null, projects: r.me.projects || [] };
     state.ai = r.ai === undefined ? null : !!r.ai; // サーバーに Gemini のキーがあるか。null は、Code.gs が古い
@@ -184,10 +189,23 @@
   const deletePerson = function (id) { const pj = state.project; return write(function () { return api("deletePerson", { project: pj, id: id }); }).then(reload); };
   const setConfig = function (cfgObj) { const pj = state.project, c = clone(cfgObj); raw.config = c; emit(); return write(function () { return api("setConfig", { project: pj, config: c }); }); };
 
+  /** 備品・当日の行を、書く・消す */
+  const setRows = function (rows, del) {
+    const pj = state.project, list = clone(rows || []);
+    list.forEach(function (r) { raw.rows[r.id] = r; }); (del || []).forEach(function (id) { delete raw.rows[id]; });
+    emit();
+    return write(function () { return api("setRows", { project: pj, rows: list, del: del || [] }); });
+  };
+  /** 場所（納品先・返送先）を1つ足す。編集者も使える。場所の ID を返す */
+  const addPlace = function (name) { const pj = state.project; return write(function () { return api("addPlace", { project: pj, place: { id: newId("pl"), name: name } }); }).then(function (r) { return reload().then(function () { return r.id; }); }); };
+
   /* ---------- 案件（管理者） ---------- */
-  async function createProject(name, config) {
-    const r = await write(function () { return api("createProject", { name: name, config: config }); });
+  /** fill：ひな形の中身 { people, items, rows }。案件といっしょに、1回で書く */
+  async function createProject(name, config, fill) {
+    if (fill && state.fill === false) throw new Error(OLD_GAS);
+    const r = await write(function () { return api("createProject", Object.assign({ name: name, config: config }, fill || {})); });
     await switchProject(r.id);
+    if (fill && !r.filled) { const e = new Error("案件は作れましたが、ひな形の中身は入りませんでした。" + OLD_GAS); e.made = true; throw e; }
     return r.id;
   }
   const updateProject = function (id, patch) { return write(function () { return api("updateProject", Object.assign({ id: id }, patch)); }).then(reload); };
@@ -213,7 +231,7 @@
   window.BoardStore = {
     state: state, init: init, newId: newId, blankConfig: blankConfig,
     askGemini: askGemini, uploadFile: uploadFile, getFile: getFile, getThumbs: getThumbs, deleteFile: deleteFile,
-    reload: reload, saveItems: saveItems, setItem: setItem, deleteItem: deleteItem, setPerson: setPerson, deletePerson: deletePerson, setConfig: setConfig,
+    reload: reload, saveItems: saveItems, setItem: setItem, deleteItem: deleteItem, setPerson: setPerson, deletePerson: deletePerson, setConfig: setConfig, setRows: setRows, addPlace: addPlace,
     seed: seed, searchUsers: async function () { return []; }, profiles: async function () { return {}; },
     listUsers: listUsers, setUser: setUser, renameUser: renameUser, deleteUser: deleteUser, sendDigests: sendDigests,
     switchProject: switchProject, createProject: createProject, updateProject: updateProject, deleteProject: deleteProject,

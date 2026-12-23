@@ -54,6 +54,7 @@
 
   <!-- 通知・お知らせ帯（古いデータ、保存失敗など） -->
   <div id="banner" class="banner" role="status" hidden></div>
+  <p id="board-about" class="about" hidden></p>
   <div id="mine" class="mine" hidden></div>
 
   <!-- ============ 領域（案件ボードの中の区分。制作物ボードはこの1つ） ============ -->
@@ -65,6 +66,8 @@
     <button type="button" role="tab" data-tab="items"    aria-selected="false">一覧・資料</button>
     <button type="button" role="tab" data-tab="ball"     aria-selected="false">いまのボール</button>
     <button type="button" role="tab" data-tab="tasks"    aria-selected="false">タスク</button>
+    <button type="button" role="tab" data-tab="gear"     aria-selected="false">備品リスト</button>
+    <button type="button" role="tab" data-tab="day"      aria-selected="false">当日</button>
     <button type="button" role="tab" data-tab="members"  aria-selected="false">メンバー・役職</button>
   </nav>
 
@@ -83,7 +86,7 @@
       <select id="f-sort"></select>
     </label>
     <label class="check">
-      <input type="checkbox" id="f-showdone"> 完了・取りやめも表示
+      <input type="checkbox" id="f-showdone"> 完了したものも表示
     </label>
     <span class="count" id="f-count" aria-live="polite"></span>
   </section>
@@ -122,9 +125,13 @@
   <script src="rows.js"></script>
   <script src="export.js"></script>
   <script src="editor.js"></script>
+  <script src="preview.js"></script>
   <script src="files.js"></script>
   <script src="mask.js"></script>
   <script src="minutes.js"></script>
+  <!-- ひな形と、備品リスト・当日の画面 -->
+  <script src="template.js"></script>
+  <script src="day.js"></script>
   <!-- 4. アプリ：描画とイベント -->
   <script src="app.js"></script>
 </body>

@@ -99,10 +99,15 @@
       while ((m = re.exec(n))) if (!notOrg(m[1])) orgs.push(m[1]);
       if (P[k].org && !notOrg(P[k].org)) orgs.push(P[k].org);
     });
+    // 登壇者・当日スタッフの名前
+    (ctx.BASE.rows || []).forEach(function (r) { const nm = r.k === "cast" || r.k === "staff" ? r.name : r.k === "col" ? r.who : ""; if (nm && !byName[norm(nm)]) { byName[norm(nm)] = 1; people.push({ id: "d:" + nm, name: nm }); } });
     (text.accounts || []).forEach(function (u) { if (!linked[u.login] && !byName[norm(u.name)]) people.push({ id: "u:" + u.login, name: u.name, login: u.login }); });
     items().forEach(function (i) {
-      Object.keys(i.fields || {}).forEach(function (k) { const v = String(i.fields[k]).trim(); if (/発注先|会社|業者|取引先|クライアント|仕入|施工|印刷所|社名|客先|先方/.test(k) && v.length >= 2 && v.length <= 30) orgs.push(v); });
+      orgs.push.apply(orgs, ctx.E.vendorNames(i.vendor)); // 納品元の社名
+      Object.keys(i.fields || {}).forEach(function (k) { const v = String(i.fields[k]).trim(); if (/発注先|会社|業者|取引先|クライアント|仕入|施工|印刷所|社名|客先|先方/.test(k) && v.length >= 2 && v.length <= 30) orgs.push.apply(orgs, ctx.E.vendorNames(v)); });
     });
+    // 場所の名前も伏せる（「本社」「第2倉庫」のような、社名の入りようがない呼び方は除く）
+    ctx.E.placesOf(ctx.BASE.meta).forEach(function (p) { if (!/^(第?[0-9０-９一二三]*)?(本社|支社|会社|会場|倉庫|事務所|事務局|控室|控え室|工場|店舗|屋外|屋内|楽屋|受付|搬入口)$/.test(p.name)) orgs.push(p.name); });
     return Mask.dictionary({ people: people, extraPeople: text.people, orgs: orgs.concat(ctx.BASE.meta.hide || [], text.orgs) });
   }
   /** 送る文章を作る。名前や社名かもしれない言葉が見つからなくなるまで、伏せる */
@@ -196,6 +201,8 @@
         if (near.length) warn.push("似た項目があります：" + near.slice(0, 3).map(function (i) { return i.name; }).join("、"));
       }
     }
+    const old = target && findItem(target);
+    if (old && E.isCancelled(old)) warn.push("登録済みの「" + old.name + "」は、" + E.stopLabel(old) + "になっています。登録しても、元には戻りません");
     const area = areas.find(function (a) { return norm(a.name) === norm(x.area) || a.id === x.area; });
     if (!area && !target) warn.push(blank(x.area) ? "領域が決まっていません" : "領域「" + str(x.area, 40) + "」は、この案件にありません");
     const next = x.next && typeof x.next === "object" ? x.next : {};

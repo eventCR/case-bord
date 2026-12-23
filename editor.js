@@ -82,6 +82,100 @@
     return l.indexOf("__auto") >= 0 ? null : l;
   }
 
+  /* ---------- 納品元・納品先・返送 ---------- */
+  const placeChip = function (p, on) { return '<label class="bchip"' + (p.note ? ' title="' + esc(p.note) + '"' : "") + '><input type="checkbox" value="' + esc(p.id) + '"' + (on ? " checked" : "") + ">" + esc(p.name) + "</label>"; };
+  function placePick(id, legend, sel) {
+    const add = ctx.store.state.me.scope !== "assigned";
+    return '<fieldset class="ballpick placepick" id="' + id + '"><legend>' + legend + "（いくつでも選べます）</legend>"
+      + ctx.E.placesOf(ctx.BASE.meta).map(function (p) { return placeChip(p, (sel || []).indexOf(p.id) >= 0); }).join("")
+      + (add ? '<span class="padd"><input maxlength="60" placeholder="ほかの場所" aria-label="' + legend + 'に足す場所の名前"><button type="button" class="btn ghost small" data-action="place-add" data-box="' + id + '">＋ 場所を足す</button></span>' : "") + "</fieldset>";
+  }
+  const pickedPlaces = function (id) { return Array.from($(id).querySelectorAll("input:checked")).map(function (x) { return x.value; }); };
+  /** 場所を、案件の一覧に足して選ぶ。入力中の画面はそのまま残す */
+  async function addPlace(boxId, btn) {
+    const box = $(boxId), inp = box.querySelector(".padd input"), name = inp.value.trim();
+    if (!name) { inp.focus(); return; }
+    let id = (ctx.E.placesOf(ctx.BASE.meta).find(function (p) { return p.name === name; }) || {}).id;
+    if (!id) {
+      btn.disabled = true;
+      try { id = await ctx.store.addPlace(name); } catch (e) { btn.disabled = false; failToast(e); return; }
+      btn.disabled = false;
+      document.querySelectorAll("#dlg-body .placepick").forEach(function (b) { b.querySelector(".padd").insertAdjacentHTML("beforebegin", placeChip({ id: id, name: name }, false)); });
+      ctx.toast("場所「" + name + "」を足しました");
+    }
+    if (!box.isConnected) return;
+    Array.from(box.querySelectorAll("input[type=checkbox]")).forEach(function (x) { if (x.value === id) x.checked = true; });
+    inp.value = ""; dirty = true;
+  }
+  /** 項目の編集画面に出す、納品と返送の欄。使わない領域では隠す */
+  function shipHtml(it) {
+    const names = [], f = it.fields || {}, from = !it.vendor && f["発注先"] ? String(f["発注先"]) : "", r = it.ret || {};
+    ctx.BASE.items.forEach(function (i) { [i.vendor, i.fields && i.fields["発注先"]].forEach(function (v) { if (v && names.indexOf(v) < 0) names.push(v); }); });
+    return '<div id="ie-ship"><h4 class="sec">納品</h4>'
+      + '<label class="field">納品元の業者<input id="ie-vendor" list="ie-vendors" maxlength="200" value="' + esc(it.vendor || "") + '"><datalist id="ie-vendors">' + names.map(function (v) { return '<option value="' + esc(v) + '">'; }).join("") + "</datalist></label>"
+      + (from ? '<p class="note" style="margin:4px 0 0">補足項目の発注先は「' + esc(from) + '」です。<button type="button" class="btn ghost small" data-action="vendor-copy" data-v="' + esc(from) + '">納品元にも入れる</button></p>' : "")
+      + placePick("ie-to", "納品先", it.to)
+      + '</div><div id="ie-ret"><h4 class="sec">返送</h4><div class="grid2"><label class="field">返送の有無<select id="ie-rn">' + opt([["", "まだ決まっていない"], ["no", "なし"], ["yes", "あり"]], it.ret ? (r.need ? "yes" : "no") : "") + "</select></label></div>"
+      + '<div id="ie-retmore">' + placePick("ie-rto", "返送先", r.to)
+      + '<div class="grid2"><label class="field">返送の期限<input id="ie-rd" type="date" value="' + esc(r.due || "") + '"></label>'
+      + '<label class="check" style="align-self:end"><input id="ie-rdone" type="checkbox"' + (r.done ? " checked" : "") + "> 返送済み</label></div>"
+      + '<p class="note" style="margin:0">期限が近づくと、ボールの持ち主にメールで知らせます。納品が終わっても、返送するまでは「返送待ち」で残ります。</p></div></div>';
+  }
+  function showShip(it) {
+    const E = ctx.E, a = $("ie-area").value;
+    $("ie-ship").hidden = E.DELIVERY_AREAS.indexOf(a) < 0 && !(it && (it.vendor || (it.to || []).length));
+    $("ie-ret").hidden = E.RETURN_AREAS.indexOf(a) < 0 && !(it && it.ret);
+    $("ie-retmore").hidden = $("ie-rn").value !== "yes";
+  }
+
+  /* ---------- 中止・廃止 ---------- */
+  const stopFields = function (id, s, none) { return '<div class="grid2"><label class="field">状態<select id="' + id + '">' + opt((none ? [["", "中止・廃止ではない"]] : []).concat(Object.keys(ctx.E.STOPS).map(function (k) { return [k, ctx.E.STOPS[k]]; })), s ? s.kind : "") + '</select></label><label class="field">理由（任意）<input id="' + id + '-why" maxlength="500" value="' + esc(s ? s.why || "" : "") + '"></label></div>'; };
+  function readStop(id, old) {
+    const k = $(id).value;
+    return k ? { kind: k, why: $(id + "-why").value.trim(), on: old && old.kind === k && old.on ? old.on : ctx.E.toIso(ctx.today) } : null;
+  }
+  function openStop(id) {
+    if (!guard(false)) return;
+    const it = ctx.BASE.items.find(function (i) { return i.id === id; });
+    if (!it) return;
+    openDialog("中止・廃止にする", '<p style="margin:0"><b>' + esc(it.name) + "</b></p>" + stopFields("sp-kind", null)
+      + '<p class="note" style="margin:0">消さずに、斜線を付けて残します。期限の知らせや件数からは外れます。返送が残っていても、期限は知らせません。あとから元に戻せます。</p>'
+      + foot("sp-err", '<button type="button" class="btn" data-action="stop-save" data-id="' + esc(id) + '">この内容にする</button><button type="button" class="btn ghost" data-action="task-back" data-item="' + esc(id) + '">戻る</button>'));
+  }
+  /** 項目の一部だけを直して、保存する */
+  function patchItem(id, fn) {
+    const it = ctx.BASE.items.find(function (i) { return i.id === id; });
+    if (!it) return Promise.reject(new Error("この項目は、ほかの人が削除しました"));
+    const c = clone(it); fn(c);
+    return ctx.store.setItem(c);
+  }
+  async function saveStop(id) {
+    if (!guard(false)) return;
+    const s = readStop("sp-kind");
+    await submit("sp-err", ctx.E.STOPS[s.kind] + "にしました", function () { return patchItem(id, function (c) { c.stop = s; }); });
+  }
+  async function quick(id, okText, fn) {
+    if (!guard(false)) return;
+    try { await patchItem(id, fn); ctx.toast(okText); } catch (e) { failToast(e); ctx.render(); }
+  }
+
+  /* ---------- 提出とお戻しの日程を、本番日から並べる ---------- */
+  function roundsHtml(it) {
+    const T = window.BoardTemplate, ev = ctx.BASE.events[0], r = /台本/.test(it.name || "") ? T.ROUNDS.script : T.ROUNDS.other;
+    const n = function (id, v, max) { return '<input type="number" min="0" max="' + max + '" inputmode="numeric" id="' + id + '" value="' + v + '">'; };
+    return '<details class="rounds"><summary class="note">本番日から、提出とお戻しの日程を自動で並べる</summary>' + (ev ? '<div class="tp-r"><span>初稿 ' + n("rd-from", r.from, 365) + " 日前</span><span>お戻し " + n("rd-back", r.back, 8) + " 回</span><span>FIX " + n("rd-fix", r.fix, 365) + ' 日前</span><button type="button" class="btn ghost small" data-action="rounds-fill">この内容で並べる</button></div><p class="note" style="margin:0">本番 ' + esc(ev.start.replace(/-/g, "/")) + " から数えます。いまの「提案」「お戻し」「FIX」の日程は入れ替わり、ほかの日程は残ります。</p>"
+      : '<p class="note">先に「設定」で、本番の日を入れてください。</p>') + "</details>";
+  }
+  function fillRounds() {
+    const E = ctx.E, v = ["from", "back", "fix"].map(function (k) { const x = $("rd-" + k).value; return x === "" ? NaN : Math.floor(Number(x)); }), ev = ctx.BASE.events[0];
+    if (v.some(function (x) { return !(x >= 0 && x <= 365); }) || v[1] > 8 || v[0] < v[2]) return err("ie-err", "日数と回数を確かめてください（初稿は FIX より前、お戻しは8回まで）");
+    $("ie-err").hidden = true;
+    const plan = window.BoardTemplate.planner({ start: E.dayNumber(ev.start), end: E.dayNumber(ev.end), today: ctx.today, holidays: (ctx.BASE.meta.holidays || []).map(E.dayNumber) });
+    const add = plan.rounds({ from: v[0], back: v[1], fix: v[2] }).map(function (s) { return { label: s.label, date: E.toIso(s.n), kind: s.kind }; });
+    Rows.fill("ie-ms", Rows.raw("ie-ms").filter(function (r) { return r.kind !== "show" && r.kind !== "back" && !/FIX$/.test(r.label); }).concat(add).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }));
+    ctx.toast("日程を並べました。「保存」で決まります", true); setTimeout(function () { $("toast").hidden = true; }, 3000);
+  }
+
   /* ---------- 項目の追加・編集 ---------- */
   function stageSelects(area, stages) {
     const E = ctx.E;
@@ -111,11 +205,13 @@
       + '<div class="grid2"><label class="field">内容<input id="ie-nt" value="' + esc(it.next ? it.next.text : "") + '"></label>'
       + '<label class="field">期限<input id="ie-nd" type="date" value="' + esc(it.next && it.next.due ? it.next.due : "") + '"></label>'
       + '<label class="field">待ちの理由（任意）<input id="ie-wait" value="' + esc(it.wait || "") + '"></label></div>'
+      + shipHtml(it)
       + '<h4 class="sec">工程の状態</h4><div class="grid2" id="ie-stages">' + stageSelects(area, it.stages) + "</div>"
-      + '<h4 class="sec">日程</h4>' + Rows.html("ie-ms", "ms", (it.ms || []).map(function (m) { return { label: m[0], date: m[1], kind: m[2] }; }))
+      + '<h4 class="sec">中止・廃止</h4>' + stopFields("ie-stop", it.stop, true)
+      + '<h4 class="sec">日程</h4>' + Rows.html("ie-ms", "ms", (it.ms || []).map(function (m) { return { label: m[0], date: m[1], kind: m[2] }; })) + roundsHtml(it)
       + '<h4 class="sec">金額</h4>' + (cost.moved ? '<p class="note" style="margin:0">補足項目にあった数量と金額を、ここに移しました。単価が分かるものは「単価×個数」に切り替えられます。保存すると確定します。</p>' : "")
       + Rows.html("ie-costs", "costs", cost.costs)
-      + '<h4 class="sec">補足項目</h4>' + Rows.html("ie-fields", "fields", Object.keys(cost.fields).map(function (k) { return { name: k, value: cost.fields[k] }; }))
+      + '<h4 class="sec">補足項目</h4>' + Rows.html("ie-fields", "fields", Object.keys(cost.fields).map(function (k) { return { name: k, value: cost.fields[k] }; }).concat(area.id === "seisaku" ? ["使用箇所", "形式", "部数", "加工・仕上げ"].filter(function (k) { return !(k in cost.fields); }).map(function (k) { return { name: k, value: "" }; }) : []))
       + '<h4 class="sec">画像・ファイル</h4><label class="field">付けるファイル（1つ 10MB まで。いくつでも選べます）<input id="ie-files" type="file" multiple></label>'
       + '<details' + ((it.links || []).length ? " open" : "") + '><summary class="note">URL で付ける</summary>' + Rows.html("ie-links", "links", it.links) + "</details>"
       + '<label class="field">メモ<textarea id="ie-note" rows="3">' + esc(it.note || "") + "</textarea></label>"
@@ -125,6 +221,7 @@
       + '<button type="button" class="btn ghost" data-action="close-dialog">キャンセル</button>'
       + (ex && ctx.isAdmin() ? '<button type="button" class="btn ghost danger" data-action="item-delete" data-id="' + esc(ex.id) + '">この項目を削除</button>' : ""), true);
     openDialog(ex ? "項目を編集" : "項目を追加", html);
+    showShip(it);
   }
 
   function onChange(e) {
@@ -133,7 +230,8 @@
       if (e.target.value && nm && !nm.value.trim()) nm.value = acctNames[e.target.value] || "";
       return true;
     }
-    const box = e.target.closest && e.target.closest(".ballpick");
+    if (e.target.id === "ie-rn") { $("ie-retmore").hidden = e.target.value !== "yes"; return true; }
+    const box = e.target.closest && e.target.closest(".ballpick:not(.placepick)");
     if (box) { // 「自動」と人は、どちらかだけ
       if (e.target.checked) box.querySelectorAll("input:checked").forEach(function (x) { if (x !== e.target && (x.value === "__auto" || e.target.value === "__auto")) x.checked = false; });
       if (box.dataset.ballitem) setBall(box.dataset.ballitem, pickedBalls(box));
@@ -142,6 +240,7 @@
     if (e.target.id !== "ie-area") return false;
     const area = ctx.BASE.meta.areas.find(function (a) { return a.id === e.target.value; });
     if (area) $("ie-stages").innerHTML = stageSelects(area, []);
+    showShip(null);
     return true;
   }
 
@@ -178,6 +277,9 @@
     const nt = $("ie-nt").value.trim(), nd = $("ie-nd").value;
     item.next = nt || nd ? { text: nt, due: nd || null } : null;
     item.ms = got.ms;
+    if (!$("ie-ship").hidden) { set("vendor", $("ie-vendor").value.trim()); const to = pickedPlaces("ie-to"); set("to", to.length ? to : null); }
+    if (!$("ie-ret").hidden) { const n = $("ie-rn").value; set("ret", !n ? null : n === "no" ? { need: false } : { need: true, to: pickedPlaces("ie-rto"), due: $("ie-rd").value || null, done: $("ie-rdone").checked }); }
+    set("stop", readStop("ie-stop", ex && ex.stop));
     if (got.links.length) item.links = got.links; else delete item.links;
     const Files = window.BoardFiles, files = Array.from($("ie-files").files), bad = files.map(Files.problem).filter(Boolean)[0];
     if (bad) return err("ie-err", bad);
@@ -322,7 +424,8 @@
   }
 
   /* ---------- 設定（管理者） ---------- */
-  /** 領域ごとの項目数（完了・取りやめも含む） */
+  let placesAtOpen = [];
+  /** 領域ごとの項目数（完了・中止も含む） */
   function areaCounts() {
     const n = {};
     ctx.BASE.items.forEach(function (i) { n[i.area] = (n[i.area] || 0) + 1; });
@@ -330,13 +433,16 @@
   }
   function openSettings() {
     if (!guard(true)) return;
-    const B = ctx.BASE;
+    const B = ctx.BASE, places = ctx.E.placesOf(B.meta);
+    placesAtOpen = places.map(function (p) { return p.id; });
     openDialog("案件の設定",
       '<label class="field">案件の名前<input id="st-title" value="' + esc(B.meta.title) + '"></label>'
+      + '<label class="field">概要<textarea id="st-about" rows="2" maxlength="1000">' + esc(B.meta.about || "") + "</textarea></label>"
       + areaPick(areaChoices(B.meta.areas), function (id) { return B.meta.areas.some(function (a) { return a.id === id; }); }, areaCounts())
       + '<p class="note" style="margin:0">項目が入っている領域は、外せません。</p>'
       + '<label class="field">ボードの URL（期限メールの末尾に載せる。https:// から）<input id="st-url" value="' + esc(B.meta.url || "") + '"></label>'
       + '<h4 class="sec">本番</h4>' + Rows.html("st-ev", "events", B.events)
+      + '<h4 class="sec">場所（納品先・返送先）</h4>' + Rows.html("st-pl", "places", places)
       + '<h4 class="sec">共通資料</h4>' + Rows.html("st-mat", "materials", B.materials)
       + '<h4 class="sec">休日（土日は自動）</h4>' + Rows.html("st-hol", "days", (B.meta.holidays || []).map(function (d) { return { date: d }; }), "flow")
       + '<h4 class="sec">Gemini に送らない言葉（社名・取引先名など）</h4>' + Rows.html("st-hide", "words", (B.meta.hide || []).map(function (w) { return { word: w }; }), "flow")
@@ -346,7 +452,7 @@
     if (!guard(true)) return;
     const E = ctx.E;
     const got = {};
-    for (const k of ["ev", "mat", "hol", "hide"]) {
+    for (const k of ["ev", "pl", "mat", "hol", "hide"]) {
       const r = Rows.read("st-" + k);
       if (r.error) return err("st-err", r.error);
       got[k] = r.value;
@@ -354,11 +460,19 @@
     const counts = areaCounts(), choices = areaChoices(ctx.BASE.meta.areas), picked = pickedAreas("dlg-body", choices);
     const areas = choices.filter(function (a) { return counts[a.id] || picked.indexOf(a) >= 0; }); // 開いている間に項目が増えた領域も残す
     if (!areas.length) return err("st-err", "使う領域を、1つ以上選んでください");
+    // 開いている間に、ほかの人が足した場所は残す
+    const places = got.pl.concat(E.placesOf(ctx.BASE.meta).filter(function (p) { return placesAtOpen.indexOf(p.id) < 0 && !got.pl.some(function (g) { return g.name === p.name; }); }));
+    const gone = E.placesOf(ctx.BASE.meta).map(function (p) { return { p: p, n: ctx.BASE.items.filter(function (i) { return (i.to || []).concat(i.ret && i.ret.to || []).indexOf(p.id) >= 0; }).length }; })
+      .find(function (x) { return x.n && !places.some(function (g) { return g.id === x.p.id; }); });
+    if (gone) return err("st-err", "場所「" + gone.p.name + "」は、" + gone.n + " 件の項目で使われているので消せません。名前を直すことはできます。入力し直すときは、いったん閉じてください");
     const url = $("st-url").value.trim();
     if (url && !/^https:\/\//.test(url)) return err("st-err", "ボードの URL は https:// から始めてください");
     const meta = Object.assign({}, ctx.BASE.meta, { title: $("st-title").value.trim() || "案件ボード", areas: areas, holidays: got.hol, updated: E.toIso(ctx.today) });
     if (url) meta.url = url; else delete meta.url;
+    const about = $("st-about").value.trim();
+    if (about) meta.about = about; else delete meta.about;
     meta.hide = got.hide.slice(0, 300);
+    meta.places = places;
     await submit("st-err", "設定を保存しました", function () { return ctx.store.setConfig({ meta: meta, events: got.ev, materials: got.mat }); });
   }
 
@@ -372,7 +486,7 @@
     add("今日〜3日以内の期限", d.soon, line);
     const rest = d.open.filter(function (t) { return d.overdue.indexOf(t) < 0 && d.soon.indexOf(t) < 0; });
     add("そのほかの未完了タスク", rest, line);
-    add("いまボールを持っている項目", d.balls, function (i) { return i.name + (i.next ? "：" + i.next.text : "") + (i.due.day != null ? "（" + i.due.text + "）" : ""); });
+    add("いまボールを持っている項目", d.balls, E.ballLine);
     return L.join("\n").trim();
   }
   function openDigest() {
@@ -496,25 +610,6 @@
     return std.map(function (a) { return own.find(function (o) { return o.id === a.id; }) || a; })
       .concat(own.filter(function (o) { return !std.some(function (a) { return a.id === o.id; }); }));
   }
-  function openProjectNew() {
-    if (!guard(true)) return;
-    openDialog("新しい案件を作る",
-      '<label class="field">案件の名前<input id="pj-name" autocomplete="off" placeholder="例：春のフェス2027"></label>'
-      + areaPick(areaChoices(ctx.BASE.meta.areas), function () { return true; })
-      + '<p class="note" style="margin:0">使わない領域は、チェックを外してください。あとから「設定」で変えられます。メンバーと項目は、空で始まります。</p>'
-      + foot("pj-err", '<button type="button" class="btn" data-action="project-create">作る</button><button type="button" class="btn ghost" data-action="close-dialog">キャンセル</button>', true));
-    $("pj-name").focus();
-  }
-  async function createProjectFromForm() {
-    if (!guard(true)) return;
-    const name = $("pj-name").value.trim();
-    if (!name) return err("pj-err", "案件の名前を入れてください");
-    if (name.length > 60) return err("pj-err", "案件の名前は60文字までです");
-    const cfg = ctx.store.blankConfig(name);
-    cfg.meta.areas = pickedAreas("dlg-body", areaChoices(ctx.BASE.meta.areas));
-    if (!cfg.meta.areas.length) return err("pj-err", "使う領域を、1つ以上選んでください");
-    await submit("pj-err", "「" + name + "」を作りました。次は、メンバーを追加してください", function () { return ctx.store.createProject(name, cfg); });
-  }
   function openProjects() {
     if (!guard(true)) return;
     const list = ctx.store.state.projects || [];
@@ -591,10 +686,11 @@
     if (!ctx.isAdmin()) return '<div class="panel empty-state" id="start-panel"><h2>入れる案件がありません</h2><p class="note">管理者に、案件への参加を頼んでください。参加できると、ここに表示されます。</p></div>';
     return '<div class="panel empty-state" id="start-panel"><h2>最初の案件を作る</h2>'
       + '<p>案件の名前を入れてください。あとから、いくつでも追加できます（上のメニュー）。</p>'
+      + '<div class="row"><button type="button" class="btn" data-action="project-new">ひな形から案件を作る</button></div><p class="note">または、空の案件から始めます。</p>'
       + '<div class="loginform"><label class="field">案件の名前<input id="sp-name" autocomplete="off" placeholder="例：冬のマルシェ"></label>'
       + areaPick(areaChoices(), function () { return true; })
       + '<p class="err" id="sp-err" hidden></p>'
-      + '<button type="button" class="btn" data-action="start-blank">案件を作って始める</button>'
+      + '<button type="button" class="btn ghost" data-action="start-blank">空の案件を作って始める</button>'
       + '<button type="button" class="btn ghost" data-action="seed-demo">サンプル案件を入れて試す</button></div>'
       + '<p class="note" id="seed-progress" aria-live="polite">サンプルは架空の内容です。あとから案件ごと削除できます。</p></div>';
   }
@@ -629,6 +725,13 @@
       "item-edit": function () { openItemEditor(d.id); },
       "item-save": function () { saveItemFromForm(d.id, d.nid); },
       "item-delete": function () { deleteItem(d.id); },
+      "rounds-fill": fillRounds,
+      "place-add": function () { addPlace(d.box, el); },
+      "vendor-copy": function () { $("ie-vendor").value = d.v; dirty = true; el.closest("p").remove(); },
+      "stop-open": function () { openStop(d.id); },
+      "stop-save": function () { saveStop(d.id); },
+      "stop-undo": function () { quick(d.id, "元に戻しました", function (c) { delete c.stop; }); },
+      "ret-done": function () { quick(d.id, d.to ? "返送済みにしました" : "返送待ちに戻しました", function (c) { c.ret.done = !!d.to; }); },
       "task-new": function () { openTaskEditor(d.item, null); },
       "task-edit": function () { openTaskEditor(d.item, d.id); },
       "task-save": function () { saveTask(d.item, d.id, d.nid, !!d.more); },
@@ -652,8 +755,8 @@
       "digest": openDigest,
       "copy-text": function () { copyText(d.target); },
       "share": openShare,
-      "project-new": openProjectNew,
-      "project-create": createProjectFromForm,
+      "project-new": function () { window.BoardTemplate.open(); },
+      "project-create": function () { window.BoardTemplate.create(); },
       "projects": openProjects,
       "project-rename": function () { renameProject(d.id); },
       "project-archive": function () { archiveProject(d.id, d.to); },
@@ -668,10 +771,11 @@
 
   // 保存していない入力があるときは、閉じる前に確かめる（Esc キーも同じ）
   $("dlg").addEventListener("input", function () { dirty = true; });
+  $("dlg").addEventListener("keydown", function (e) { const b = e.key === "Enter" && !e.isComposing && e.target.closest(".padd"); if (b) { e.preventDefault(); b.querySelector("button").click(); } });
   $("dlg").addEventListener("cancel", function (e) { if (e.target === $("dlg") && !mayClose()) e.preventDefault(); });
 
   window.BoardEditor = {
-    ui: { openDialog: openDialog, closeDialog: closeDialog, err: err, guard: guard, opt: opt, ballPick: ballPick, pickedBalls: pickedBalls }, // minutes.js が使う
+    ui: { openDialog: openDialog, closeDialog: closeDialog, err: err, guard: guard, opt: opt, ballPick: ballPick, pickedBalls: pickedBalls, foot: foot, submit: submit, areaPick: areaPick, areaChoices: areaChoices, pickedAreas: pickedAreas }, // minutes.js が使う
     init: init, handle: handle, onChange: onChange, onInput: onInput,
     setTaskStatus: setTaskStatus, setBall: setBall, ballPick: ballPick, emptyState: emptyState,
     openItemEditor: openItemEditor, openPersonEditor: openPersonEditor, openDigest: openDigest
