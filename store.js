@@ -114,7 +114,7 @@
     (r.items || []).forEach(function (it) { raw.items[it.id] = it; });
     state.perms = { isOwner: r.me.role === "admin", isAdmin: r.me.role === "admin", canWrite: r.me.role !== "viewer" };
     state.me = { id: r.me.id, name: r.me.name, role: r.me.role, scope: r.me.scope, person: r.myPerson || null, projects: r.me.projects || [] };
-    state.ai = !!r.ai;                 // サーバーに Gemini のキーがあるか
+    state.ai = r.ai === undefined ? null : !!r.ai; // サーバーに Gemini のキーがあるか。null は、Code.gs が古い
     state.mode = "remote";
     emit();
   }

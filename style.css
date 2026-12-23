@@ -392,9 +392,5 @@ fieldset.areapick { flex-direction: row; flex-wrap: wrap; gap: 4px 16px; max-hei
 .mn-prev.small { max-height: 120px; font-size: 12px; }
 .mn-prev mark { border-radius: 3px; padding: 0 3px; }
 mark.ok { background: var(--ok-soft); color: var(--ok); font-weight: 700; }
-mark.ng { background: var(--soon-soft); color: var(--soon); font-weight: 700; outline: 1px solid var(--soon); }
+.mn-warnbox ol { margin: 6px 0 0; padding-left: 22px; }
 .mn-warnbox { border: 1px solid var(--soon); background: var(--soon-soft); border-radius: 8px; padding: 8px 12px; font-size: 13px; }
-.mn-sus { display: flex; flex-wrap: wrap; gap: 6px; justify-content: space-between; align-items: center; padding: 4px 0; }
-.mn-sus span { display: inline-flex; gap: 6px; }
-.mn-hide { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.mn-hide input { flex: 1 1 220px; min-width: 0; font-size: 13px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; }
