@@ -55,7 +55,7 @@
           name: "項目の名前",
           area: "領域の名前",
           cat: "種類（備品・台本など。なければ null）",
-          ball: "いま対応する番の人の記号（はっきり書かれているときだけ。なければ null）",
+          ball: ["いま対応する番の人の記号（はっきり書かれているときだけ。何人でもよい。なければ空の []）"],
           next: { text: "次にやること", due: "YYYY-MM-DD または null" },
           schedule: [{ label: "日程の名前", date: "YYYY-MM-DD", kind: "日程の種類" }],
           tasks: [{ title: "作業の内容", assignee: "PSN01 のような記号 または null", due: "YYYY-MM-DD または null" }],
@@ -226,11 +226,11 @@
       costs.push(v.price !== null ? { name: cname, mode: "unit", price: v.price, qty: v.qty, unit: blank(c.unit) ? "" : str(c.unit, 20) } : { name: cname, mode: "set", amount: v.amount });
     });
     const nextText = blank(next.text) ? "" : str(next.text, 300), nextDue = date(next.due, "次の期限");
-    const ball = person(x.ball, "ボールの持ち主");
+    const balls = (Array.isArray(x.ball) ? x.ball.slice(0, 20) : String(x.ball == null ? "" : x.ball).split(/[、,，\/]/)).map(function (b) { return person(b, "ボールの持ち主"); }).filter(function (b, i, l) { return b && l.indexOf(b) === i; });
     (Array.isArray(x.unsure) ? x.unsure : blank(x.unsure) ? [] : [x.unsure]).slice(0, 10).forEach(function (u) { if (!blank(u)) warn.push(str(u, 200)); });
     return {
       id: ctx.store.newId("i"), on: !warn.length, warn: warn, target: target, name: name, area: area ? area.id : "",
-      cat: blank(x.cat) ? "" : str(x.cat, 60), ball: ball, nextText: nextText, nextDue: nextDue, ms: ms, costs: costs, tasks: tasks,
+      cat: blank(x.cat) ? "" : str(x.cat, 60), balls: balls, nextText: nextText, nextDue: nextDue, ms: ms, costs: costs, tasks: tasks,
       note: blank(x.note) ? "" : str(x.note, 2000), source: blank(x.source) ? "" : str(x.source, 400)
     };
   }
@@ -464,8 +464,8 @@
         + '<label class="field">領域<select class="mn-area">' + opt((c.area ? [] : [["", "選んでください"]]).concat(areas), c.area) + "</select></label>"
         + '<label class="field">種類<input class="mn-cat" value="' + esc(c.cat) + '"></label></div>')
       + '<div class="grid2"><label class="field">次にやること<input class="mn-nt" value="' + esc(c.nextText) + '"></label>'
-      + '<label class="field">その期限<input class="mn-nd" type="date" value="' + esc(c.nextDue) + '"></label>'
-      + '<label class="field">ボールの持ち主<select class="mn-ball">' + opt(people([["", ex ? "変えない" : "自動"]]), c.ball) + "</select></label></div>"
+      + '<label class="field">その期限<input class="mn-nd" type="date" value="' + esc(c.nextDue) + '"></label></div>'
+      + '<div class="mn-ball">' + ui.ballPick({ sel: c.balls, note: ex ? "誰も選ばないと、いまの持ち主のままです。" : "誰も選ばないと、自動になります。" }) + "</div>"
       + (ex && ex.next && ex.next.text ? '<p class="note" style="margin:0">いまの「次にやること」：' + esc(ex.next.text) + (ex.next.due ? "（" + esc(ex.next.due) + "）" : "") + "</p>" : "")
       + (taskRows ? '<div class="mn-tasks"><span class="mn-cap">タスク</span>' + taskRows + "</div>" : "")
       + '<div class="mn-tasks"><span class="mn-cap">日程</span>' + Rows.html("", "ms", c.ms, "mn-ms") + "</div>"
@@ -505,7 +505,8 @@
       const get = function (cls, key) { const n = el.querySelector(cls); if (n) c[key] = n.value.trim(); };
       c.on = el.querySelector(".mn-chk").checked;
       get(".mn-target", "target"); get(".mn-name", "name"); get(".mn-area", "area"); get(".mn-cat", "cat"); get(".mn-nt", "nextText");
-      get(".mn-nd", "nextDue"); get(".mn-ball", "ball"); get(".mn-note", "note");
+      get(".mn-nd", "nextDue"); get(".mn-note", "note");
+      c.balls = ui.pickedBalls(el.querySelector(".mn-ball"));
       c.ms = Rows.raw(el.querySelector(".mn-ms")); c.costs = Rows.raw(el.querySelector(".mn-costs"));
       el.querySelectorAll(".mn-tt").forEach(function (n) { c.tasks[n.dataset.i].title = n.value.trim(); });
       el.querySelectorAll(".mn-tw").forEach(function (n) { c.tasks[n.dataset.i].assignee = n.value; });
@@ -521,7 +522,7 @@
   /** 確認した内容を、項目に重ねる（やり直しても二重にならないように、ID と名前で突き合わせる） */
   function merge(it, c, got, isNew) {
     if (c.nextText || c.nextDue) it.next = { text: c.nextText || (it.next && it.next.text) || "", due: c.nextDue || (!c.nextText && it.next && it.next.due) || null };
-    if (c.ball) it.ball = c.ball;
+    if (c.balls.length) it.ball = ctx.E.packBall(c.balls);
     it.tasks = it.tasks || [];
     c.tasks.forEach(function (t) {
       if (!t.title) return;

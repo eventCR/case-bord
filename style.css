@@ -234,8 +234,8 @@ dialog::backdrop { background: rgba(10, 18, 22, .55); }
 .areas button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--surface); font-weight: 700; }
 .areas button[aria-pressed="true"] b { background: color-mix(in srgb, var(--surface) 25%, transparent); color: var(--surface); }
 
-.prio { font-size: 10px; font-weight: 700; padding: 0 6px; border-radius: 3px; border: 1px solid currentColor; white-space: nowrap; }
-.prio.high { color: var(--warn); } .prio.mid { color: var(--soon); } .prio.low { color: var(--none); }
+.prio { display: inline-flex; align-items: center; font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 3px; border: 1px solid transparent; white-space: nowrap; line-height: 1.5; }
+.prio.high { background: var(--warn); color: var(--surface); } .prio.mid { background: var(--soon-soft); color: var(--soon); border-color: var(--soon); } .prio.low { color: var(--muted); border-color: var(--line); }
 .tag.area { background: var(--accent-soft); color: var(--accent); }
 .fields { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; background: var(--off); border-radius: 4px; padding: 3px 8px; }
 .fields b { color: var(--muted); font-weight: 700; }
@@ -433,3 +433,38 @@ mark.ok { background: var(--ok-soft); color: var(--ok); font-weight: 700; }
 .rl-materials .rl-row select { flex-basis: 150px; }
 .rl-costs .rl-row input.w3 { flex-basis: 105px; }
 @media (max-width: 480px) { .rl-row input.n { flex-basis: 92px; } .rl-row input.s { flex-basis: 56px; } }
+
+/* ---------- 並び順・編集ボタン・ボールの持ち主 ---------- */
+.sortnote { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
+.sortnote b { color: var(--ink); }
+.pgroup { grid-column: 1 / -1; margin: 4px 0 0; font-size: 13px; display: flex; gap: 8px; align-items: baseline; border-bottom: 2px solid var(--line); padding-bottom: 3px; color: var(--muted); }
+.pgroup.high { color: var(--warn); border-color: var(--warn); } .pgroup.mid { color: var(--soon); border-color: var(--soon); }
+.pgroup .num { font-size: 11px; font-weight: 400; }
+.btn.edit { flex: none; white-space: nowrap; background: var(--surface); padding: 2px 10px; }
+.btn.edit:hover { border-color: var(--accent); }
+.card .prio { margin-bottom: 4px; }
+.balls { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.balls .lb { font-size: 11px; color: var(--muted); font-weight: 700; }
+.mini .mhd { display: flex; justify-content: space-between; gap: 6px; align-items: flex-start; }
+.mini .mhd > span { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.mini button.t { border: 0; background: none; padding: 0; text-align: left; cursor: inherit; font-size: inherit; color: inherit; }
+.g-label .gname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.g-label .prio { padding: 0 4px; font-size: 10px; } .g-label .dot { flex: none; }
+.g-label .btn.edit { padding: 0 6px; font-size: 11px; line-height: 20px; }
+:root { --lw: 290px; }
+.ibar { display: flex; align-items: center; background: color-mix(in srgb, var(--ac) 11%, var(--surface)); padding-right: 12px; }
+.ibar .ihead { flex: 1; min-width: 0; background: none; }
+.trow { grid-template-columns: 28px minmax(0, 1.4fr) minmax(0, 1fr) auto auto auto; }
+.trow.nosrc { grid-template-columns: 28px minmax(0, 1fr) auto auto auto; }
+.dlg-head h2 { flex: 1; min-width: 0; }
+fieldset.ballpick { border: 1px solid var(--line); border-radius: 6px; margin: 8px 0 0; padding: 6px 10px 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+.ballpick legend { font-size: 12px; font-weight: 700; color: var(--muted); padding: 0 4px; }
+.bchip { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px 4px 8px; font-size: 13px; cursor: pointer; background: var(--bg); }
+.bchip:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); font-weight: 700; }
+.bchip:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.bchip input { accent-color: var(--accent); margin: 0; }
+@media (max-width: 640px) {
+  :root { --lw: 170px; }
+  .g-label .btn.edit { font-size: 0; padding: 0 5px; } .g-label .btn.edit::before { content: "✎"; font-size: 13px; }
+  .trow, .trow.nosrc { grid-template-columns: 24px minmax(0, 1fr) auto auto; } .trow .src, .trow .who { grid-column: 2 / -1; }
+}

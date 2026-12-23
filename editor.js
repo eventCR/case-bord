@@ -23,6 +23,7 @@
     ctx.leaveView();                      // 詳細の表示から切り替わる。ここで外さないと、データが更新されたときに入力中の画面が消える
     dirty = false;
     $("dlg-title").textContent = title;
+    $("dlg-act").innerHTML = "";
     $("dlg-body").innerHTML = html;
     if (!$("dlg").open) $("dlg").showModal();
     $("dlg-body").scrollTop = 0; // 保存後のお知らせが見えるように、先頭へ戻す
@@ -66,6 +67,21 @@
     return list.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (String(o[0]) === String(cur) ? " selected" : "") + ">" + esc(o[1]) + "</option>"; }).join("");
   };
 
+  /* ---------- ボールの持ち主を選ぶ（何人でも） ---------- */
+  /** o.item があれば、選んだらすぐ保存する。o.auto があれば「自動」も選べる（true なら選んだ状態） */
+  function ballPick(o) {
+    const P = ctx.P, chip = function (v, on, inner) { return '<label class="bchip"><input type="checkbox" value="' + esc(v) + '"' + (on ? " checked" : "") + ">" + inner + "</label>"; };
+    return '<fieldset class="ballpick"' + (o.id ? ' id="' + esc(o.id) + '"' : "") + (o.item ? ' data-ballitem="' + esc(o.item) + '"' : "") + "><legend>ボールの持ち主（何人でも選べます）</legend>"
+      + (o.auto === undefined ? "" : chip("__auto", o.auto, "自動（確認中ならクライアント）"))
+      + Object.keys(P).map(function (k) { return chip(k, o.sel.indexOf(k) >= 0, '<i class="dot" style="--c:' + esc(P[k].color) + '"></i>' + esc(P[k].name)); }).join("")
+      + (Object.keys(P).length ? "" : '<span class="note">メンバーがまだいません</span>') + "</fieldset>" + (o.note ? '<p class="note" style="margin:0">' + esc(o.note) + "</p>" : "");
+  }
+  /** 選んだ人。「自動」なら null */
+  function pickedBalls(box) {
+    const l = Array.from(box.querySelectorAll("input:checked")).map(function (x) { return x.value; });
+    return l.indexOf("__auto") >= 0 ? null : l;
+  }
+
   /* ---------- 項目の追加・編集 ---------- */
   function stageSelects(area, stages) {
     const E = ctx.E;
@@ -83,14 +99,14 @@
     const aid = ex ? ex.area : (areaId && areaId !== "all" ? areaId : B.meta.areas[0].id);
     const area = B.meta.areas.find(function (a) { return a.id === aid; }) || B.meta.areas[0];
     const it = ex || { area: area.id, stages: [], tasks: [] };
-    const ballCur = it.ball === undefined ? "__auto" : (it.ball === null ? "" : it.ball);
     const cats = Array.from(new Set(B.items.map(function (i) { return i.cat; }).filter(Boolean)));
     const cost = Rows.costsOf(it);
     const html =
       '<label class="field">名前<input id="ie-name" value="' + esc(it.name || "") + '"></label>'
       + '<div class="grid2"><label class="field">領域<select id="ie-area" ' + (ex ? "disabled" : "") + ">" + opt(B.meta.areas.map(function (a) { return [a.id, a.name]; }), area.id) + "</select></label>"
-      + '<label class="field">種類（例：備品・台本）<input id="ie-cat" list="ie-cats" value="' + esc(it.cat || "") + '"><datalist id="ie-cats">' + cats.map(function (c) { return '<option value="' + esc(c) + '">'; }).join("") + "</datalist></label></div>"
-      + '<label class="field">ボールの持ち主<select id="ie-ball">' + opt([["__auto", "自動（確認中ならクライアント）"], ["", "未設定"]].concat(Object.keys(P).map(function (k) { return [k, P[k].name + "（" + P[k].title + "）"]; })), ballCur) + "</select></label>"
+      + '<label class="field">種類（例：備品・台本）<input id="ie-cat" list="ie-cats" value="' + esc(it.cat || "") + '"><datalist id="ie-cats">' + cats.map(function (c) { return '<option value="' + esc(c) + '">'; }).join("") + "</datalist></label>"
+      + '<label class="field">優先度<select id="ie-prio">' + opt([["", "なし"], ["high", "高"], ["mid", "中"], ["low", "低"]], it.priority || "") + "</select></label></div>"
+      + ballPick({ id: "ie-ball", sel: E.ballsOf(it), auto: it.ball === undefined, note: "誰も選ばないと「未設定」になります。" })
       + '<h4 class="sec">次にやること</h4>'
       + '<div class="grid2"><label class="field">内容<input id="ie-nt" value="' + esc(it.next ? it.next.text : "") + '"></label>'
       + '<label class="field">期限<input id="ie-nd" type="date" value="' + esc(it.next && it.next.due ? it.next.due : "") + '"></label>'
@@ -103,8 +119,7 @@
       + '<h4 class="sec">画像・ファイル</h4><label class="field">付けるファイル（1つ 10MB まで。いくつでも選べます）<input id="ie-files" type="file" multiple></label>'
       + '<details' + ((it.links || []).length ? " open" : "") + '><summary class="note">URL で付ける</summary>' + Rows.html("ie-links", "links", it.links) + "</details>"
       + '<label class="field">メモ<textarea id="ie-note" rows="3">' + esc(it.note || "") + "</textarea></label>"
-      + '<details' + (it.priority || it.size ? " open" : "") + '><summary class="note">優先度・サイズ・No.</summary><div class="grid2"><label class="field">優先度<select id="ie-prio">' + opt([["", "なし"], ["high", "高"], ["mid", "中"], ["low", "低"]], it.priority || "") + "</select></label>"
-      + '<label class="field">サイズ<input id="ie-size" value="' + esc(it.size || "") + '"></label>'
+      + '<details' + (it.size ? " open" : "") + '><summary class="note">サイズ・No.</summary><div class="grid2"><label class="field">サイズ<input id="ie-size" value="' + esc(it.size || "") + '"></label>'
       + '<label class="field">No.（空なら自動）<input id="ie-no" type="number" step="0.5" min="0" value="' + esc(it.no == null ? "" : it.no) + '"></label></div></details>'
       + foot("ie-err", '<button type="button" class="btn" data-action="item-save" data-id="' + esc(ex ? ex.id : "") + '" data-nid="' + esc(ctx.store.newId("i")) + '">保存</button>'
       + '<button type="button" class="btn ghost" data-action="close-dialog">キャンセル</button>'
@@ -116,6 +131,12 @@
     if (e.target.id === "pe-login") {
       const nm = $("pe-name");
       if (e.target.value && nm && !nm.value.trim()) nm.value = acctNames[e.target.value] || "";
+      return true;
+    }
+    const box = e.target.closest && e.target.closest(".ballpick");
+    if (box) { // 「自動」と人は、どちらかだけ
+      if (e.target.checked) box.querySelectorAll("input:checked").forEach(function (x) { if (x !== e.target && (x.value === "__auto" || e.target.value === "__auto")) x.checked = false; });
+      if (box.dataset.ballitem) setBall(box.dataset.ballitem, pickedBalls(box));
       return true;
     }
     if (e.target.id !== "ie-area") return false;
@@ -152,8 +173,8 @@
     set("note", $("ie-note").value.trim());
     if (got.fields.length) { item.fields = {}; got.fields.forEach(function (f) { item.fields[f[0]] = f[1]; }); } else delete item.fields;
     if (got.costs.length) item.costs = got.costs; else delete item.costs;
-    const b = $("ie-ball").value;
-    if (b === "__auto") delete item.ball; else item.ball = b === "" ? null : b;
+    const b = pickedBalls($("ie-ball"));
+    if (b === null) delete item.ball; else item.ball = ctx.E.packBall(b);
     const nt = $("ie-nt").value.trim(), nd = $("ie-nd").value;
     item.next = nt || nd ? { text: nt, due: nd || null } : null;
     item.ms = got.ms;
@@ -183,13 +204,15 @@
     c.tasks.forEach(function (t) { if (t.id === taskId) t.status = status; });
     try { await ctx.store.setItem(c); } catch (e) { failToast(e); ctx.render(); }
   }
-  async function setBall(itemId, ball) {
+  /** balls は持ち主の ID の配列。空なら未設定 */
+  async function setBall(itemId, balls) {
     if (!guard(false)) { ctx.render(); return; }
     const it = ctx.BASE.items.find(function (i) { return i.id === itemId; });
     if (!it) return;
     const c = clone(it);
-    c.ball = ball;
-    try { await ctx.store.setItem(c); } catch (e) { failToast(e); ctx.render(); }
+    c.ball = ctx.E.packBall(balls);
+    const names = balls.map(function (k) { return ctx.P[k] ? ctx.P[k].name : ""; }).filter(Boolean).join("・");
+    try { await ctx.store.setItem(c); ctx.toast(names ? "ボールの持ち主を「" + names + "」にしました" : "ボールを未設定にしました"); } catch (e) { failToast(e); ctx.render(); }
   }
 
   /* ---------- タスクの追加・編集 ---------- */
@@ -291,7 +314,7 @@
   }
   async function deletePerson(id) {
     if (!guard(true)) return;
-    const used = ctx.BASE.items.filter(function (i) { return i.ball === id || (i.tasks || []).some(function (t) { return t.assignee === id; }); });
+    const used = ctx.BASE.items.filter(function (i) { return ctx.E.holds(i, id) || (i.tasks || []).some(function (t) { return t.assignee === id; }); });
     if (used.length) { err("pe-err", "項目・タスク " + used.length + " 件で使われています。先に担当を変えてください。"); return; }
     if (!window.confirm("「" + ctx.P[id].name + "」を削除します。")) return;
     try { await ctx.store.deletePerson(id); closeDialog(); ctx.toast("削除しました"); }
@@ -648,9 +671,9 @@
   $("dlg").addEventListener("cancel", function (e) { if (e.target === $("dlg") && !mayClose()) e.preventDefault(); });
 
   window.BoardEditor = {
-    ui: { openDialog: openDialog, closeDialog: closeDialog, err: err, guard: guard, opt: opt }, // minutes.js が使う
+    ui: { openDialog: openDialog, closeDialog: closeDialog, err: err, guard: guard, opt: opt, ballPick: ballPick, pickedBalls: pickedBalls }, // minutes.js が使う
     init: init, handle: handle, onChange: onChange, onInput: onInput,
-    setTaskStatus: setTaskStatus, setBall: setBall, emptyState: emptyState,
+    setTaskStatus: setTaskStatus, setBall: setBall, ballPick: ballPick, emptyState: emptyState,
     openItemEditor: openItemEditor, openPersonEditor: openPersonEditor, openDigest: openDigest
   };
 })();

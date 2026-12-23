@@ -91,16 +91,24 @@
   }
   function isFinished(item) { return isDone(item) || isCancelled(item); }
 
-  /** ボールの持ち主。明示指定があればそれ、無ければ「確認中ならクライアント」 */
-  function resolveBall(item, people) {
-    if (item.ball !== undefined) return item.ball;
-    const cur = currentStage(item);
-    if (cur !== null && item.stages[cur] === "review") {
-      const id = Object.keys(people).find(function (k) { return people[k].client; });
-      return id || null;
-    }
-    return null;
+  /**
+   * ボールの持ち主。item.ball は、なし＝自動／null＝未設定／"ID"＝1人／["ID", "ID"]＝複数人。
+   * ballsOf は、はっきり決めてある人だけを配列で返す。
+   */
+  function ballsOf(item) {
+    const b = item.ball, l = Array.isArray(b) ? b : b ? [b] : [];
+    return l.filter(function (id, i) { return id && l.indexOf(id) === i; });
   }
+  /** 保存する形にする（1人なら以前と同じ書き方） */
+  function packBall(ids) { return ids.length > 1 ? ids.slice() : ids[0] || null; }
+  /** 決めていなければ「確認中ならクライアント」 */
+  function resolveBalls(item, people) {
+    if (item.ball !== undefined) return ballsOf(item);
+    const cur = currentStage(item);
+    if (cur === null || item.stages[cur] !== "review") return [];
+    return Object.keys(people).filter(function (k) { return people[k].client; }).slice(0, 1);
+  }
+  const holds = function (item, personId) { return (item.balls || ballsOf(item)).indexOf(personId) >= 0; };
 
   function parseMilestones(item) {
     return (item.ms || [])
@@ -132,7 +140,7 @@
     const next = item.next || null;
     return Object.assign({}, item, {
       cur: cur,
-      ball: resolveBall(item, people),
+      balls: resolveBalls(item, people),
       done: isDone(item),
       cancelled: isCancelled(item),
       finished: isFinished(item),
@@ -148,7 +156,7 @@
   /* ---------- 絞り込み・並べ替え・グループ化 ---------- */
 
   function involves(item, personId) {
-    return item.ball === personId || (item.tasks || []).some(function (t) { return t.assignee === personId; });
+    return holds(item, personId) || (item.tasks || []).some(function (t) { return t.assignee === personId; });
   }
   function filterItems(list, f, people) {
     return list.filter(function (it) {
@@ -165,34 +173,41 @@
   }
 
   const SORTS = [
-    ["std", "標準（種類ごと）"],
+    ["prio", "優先度が高い順"],
+    ["due", "期限が近い順"],
+    ["std", "種類ごと"],
     ["no", "No.の順"],
-    ["due", "次の期限が近い順"],
     ["ball", "ボール別"]
   ];
+  const PRIO_RANK = { high: 0, mid: 1, low: 2 };
+  const prioRank = function (i) { return i.priority in PRIO_RANK ? PRIO_RANK[i.priority] : 3; };
   function sortItems(list, mode, people) {
-    const order = Object.keys(people);
+    const order = Object.keys(people || {}), cats = [];
+    list.forEach(function (i) { if (cats.indexOf(i.cat) < 0) cats.push(i.cat); });
+    const fin = function (i) { return i.finished ? 1 : 0; };
+    const no = function (i) { return i.no == null ? 1e6 : i.no; };
+    const due = function (i) { return i.due.day == null ? 1e9 : i.due.day; };
     const keys = {
-      no: function (i) { return i.no == null ? 999 : i.no; },
-      due: function (i) { return i.due.day == null ? 1e9 : i.due.day; },
-      ball: function (i) { return i.ball ? order.indexOf(i.ball) : 99; }
-    };
-    const k = keys[mode];
-    if (!k) return list.slice();
-    return list.slice().sort(function (a, b) { return k(a) - k(b); });
+      prio: [fin, prioRank, due, no],
+      due: [fin, due, prioRank, no],
+      std: [function (i) { return cats.indexOf(i.cat); }, fin, prioRank, due, no],
+      no: [no],
+      ball: [function (i) { return i.balls.length ? order.indexOf(i.balls[0]) : 1e6; }, prioRank, due, no]
+    }[mode] || [];
+    return list.slice().sort(function (a, b) {
+      for (let k = 0; k < keys.length; k++) { const d = keys[k](a) - keys[k](b); if (d) return d; }
+      return 0;
+    });
   }
 
-  /** ボール別に並べる。担当が決まっていないものは key:null の列に入る */
+  /** ボール別に並べる。複数人で持つものは、それぞれの列に入る。担当が決まっていないものは key:null の列に入る */
   function groupByBall(list, people, opts) {
     opts = opts || {};
-    const byDue = function (a, b) {
-      return (a.due.day == null ? 1e9 : a.due.day) - (b.due.day == null ? 1e9 : b.due.day);
-    };
-    const live = list.filter(function (i) { return !i.finished; });
+    const live = sortItems(list.filter(function (i) { return !i.finished; }), opts.sort || "due", people);
     const groups = Object.keys(people).map(function (id) {
-      return { key: id, list: live.filter(function (i) { return i.ball === id; }).sort(byDue) };
+      return { key: id, list: live.filter(function (i) { return holds(i, id); }) };
     });
-    groups.push({ key: null, list: live.filter(function (i) { return !i.ball; }).sort(byDue) });
+    groups.push({ key: null, list: live.filter(function (i) { return !i.balls.some(function (id) { return people[id]; }); }) });
     if (opts.showFinished) groups.push({ key: "__done", list: list.filter(function (i) { return i.finished; }) });
     return groups;
   }
@@ -242,7 +257,7 @@
   /** 人ごとの「いまやること」「期限が近いもの」を作る。メール本文の素材。 */
   function digestFor(personId, list, today, soonDays) {
     soonDays = soonDays == null ? 3 : soonDays;
-    const mine = list.filter(function (i) { return !i.finished && i.ball === personId; });
+    const mine = list.filter(function (i) { return !i.finished && holds(i, personId); });
     const tasks = [];
     list.forEach(function (it) {
       if (it.finished) return;
@@ -273,7 +288,7 @@
       if (!area) errs.push(it.id + ": area が meta.areas にありません (" + it.area + ")");
       else if (!it.stages || it.stages.length !== area.stages.length) errs.push(it.id + ": stages の数が領域「" + area.name + "」の工程数と違います");
       (it.stages || []).forEach(function (s) { if (!STATUS[s]) errs.push(it.id + ": 不明な状態 " + s); });
-      if (it.ball && !data.people[it.ball]) errs.push(it.id + ": ball が people にいません (" + it.ball + ")");
+      ballsOf(it).forEach(function (b) { if (!data.people[b]) errs.push(it.id + ": ball が people にいません (" + b + ")"); });
       (it.ms || []).forEach(function (m) {
         if (dayNumber(m[1]) === null) errs.push(it.id + ": 日付が不正 " + m[1]);
         if (!KINDS[m[2]]) errs.push(it.id + ": 不明な種類 " + m[2]);
@@ -291,7 +306,7 @@
     dayNumber: dayNumber, toIso: toIso, fmtMD: fmtMD, weekday: weekday, isOffDay: isOffDay, todayNumber: todayNumber,
     deadline: deadline,
     currentStage: currentStage, isDone: isDone, isCancelled: isCancelled, isFinished: isFinished,
-    resolveBall: resolveBall, parseMilestones: parseMilestones, taskProgress: taskProgress, enrich: enrich,
+    ballsOf: ballsOf, packBall: packBall, resolveBalls: resolveBalls, holds: holds, prioRank: prioRank, parseMilestones: parseMilestones, taskProgress: taskProgress, enrich: enrich,
     filterItems: filterItems, sortItems: sortItems, groupByBall: groupByBall,
     flattenTasks: flattenTasks, groupTasks: groupTasks,
     ganttRange: ganttRange, digestFor: digestFor, validate: validate

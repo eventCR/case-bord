@@ -28,7 +28,7 @@
       });
       const extra = [it.size].concat(Object.keys(cost.fields).map(function (k) { return k + "：" + cost.fields[k]; })).filter(Boolean).join(" / ");
       itemRows.push([
-        it.no == null ? "" : it.no, a.name, it.cat || "", it.name, prio[it.priority] || "", pn(it.ball), cur, stages,
+        it.no == null ? "" : it.no, a.name, it.cat || "", it.name, prio[it.priority] || "", it.balls.map(pn).filter(Boolean).join("、"), cur, stages,
         it.next ? it.next.text : "", it.next && it.next.due ? it.next.due : "", it.submitDay != null ? E.toIso(it.submitDay) : "",
         it.progress.total ? it.progress.done + "/" + it.progress.total : "", extra, it.note || "", sum === null ? "" : sum
       ]);

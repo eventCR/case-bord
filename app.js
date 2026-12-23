@@ -22,7 +22,7 @@
   const params = new URLSearchParams(location.search);
   const today = params.get("today") ? E.dayNumber(params.get("today")) : E.todayNumber(9);
   const holidays = [];
-  const ui = { tab: "schedule", area: "all", taskBy: "item", filter: { cat: "all", person: "all", title: "all", sort: "std", showFinished: false } };
+  const ui = { tab: "schedule", area: "all", taskBy: "item", filter: { cat: "all", person: "all", title: "all", showFinished: false }, sort: { schedule: "std", items: "prio", ball: "prio", tasks: "prio" } };
   if (location.hash && /^#(schedule|items|ball|tasks|members)$/.test(location.hash)) ui.tab = location.hash.slice(1);
   const Rows = window.BoardRows;
   let viewing = null;
@@ -69,11 +69,16 @@
 
   /* ---------- 共通の断片 ---------- */
   const noTag = function (it) { return it.no ? '<span class="no">No.' + it.no + "</span>" : ""; };
-  const ballBadge = function (id) {
-    return id && P[id]
-      ? '<span class="ball" style="--c:' + color(id) + '">ボール：' + esc(P[id].name) + "</span>"
-      : '<span class="ball none">ボール未設定</span>';
+  const personBadge = function (id) { return '<span class="ball" style="--c:' + color(id) + '">' + esc(P[id].name) + "</span>"; };
+  const holdersOf = function (it) { return it.balls.filter(function (id) { return P[id]; }); };
+  /** ボールの持ち主（何人でも） */
+  const ballBadges = function (it) {
+    const l = holdersOf(it);
+    return '<span class="balls"><span class="lb">ボール</span>' + (l.length ? l.map(personBadge).join("") : '<span class="ball none">未設定</span>') + "</span>";
   };
+  const ballDots = function (it) { return (holdersOf(it).length ? holdersOf(it) : [null]).map(function (id) { return '<i class="dot" style="--c:' + color(id) + '"></i>'; }).join(""); };
+  /** 編集ボタン。どの画面でも、項目の右上（行なら右はし）に置く */
+  const editBtn = function (it) { return canWrite() ? '<button type="button" class="btn ghost small edit" data-action="item-edit" data-id="' + esc(it.id) + '" aria-label="' + esc(it.name) + ' を編集">✎ 編集</button>' : ""; };
   const dueChip = function (dl, label) {
     return '<span class="chip ' + dl.level + '">' + (label || "") + esc(dl.text) + "</span>";
   };
@@ -107,9 +112,9 @@
   /* ---------- 制作物カード ---------- */
   function card(it) {
     const cls = it.done ? " complete" : it.cancelled ? " cancelled" : "";
-    const right = it.done ? '<span class="donebadge">✓ 完了</span>' : it.cancelled ? '<span class="tag">取りやめ</span>' : ballBadge(it.ball);
     return '<article class="card' + cls + '" style="--ac:' + areaColor(it.area) + '">'
-      + '<div class="hd"><div><h3>' + noTag(it) + esc(it.name) + '</h3><span class="tag area">' + esc(areaOf(it).name) + '</span> <span class="tag">' + esc(it.cat) + "</span> " + prioChip(it) + "</div>" + right + "</div>"
+      + '<div class="hd"><div>' + prioChip(it) + "<h3>" + noTag(it) + esc(it.name) + '</h3><span class="tag area">' + esc(areaOf(it).name) + '</span> <span class="tag">' + esc(it.cat) + "</span></div>" + editBtn(it) + "</div>"
+      + (it.done ? '<span class="balls"><span class="donebadge">✓ 完了</span></span>' : it.cancelled ? '<span class="balls"><span class="tag">取りやめ</span></span>' : ballBadges(it))
       + pipe(it)
       + (it.next ? '<div class="nextbox"><b>次：</b>' + esc(it.next.text) + " " + dueChip(it.due, "期限 ") + (it.wait ? '<br><span class="note">' + esc(it.wait) + "</span>" : "") + "</div>" : "")
       + (it.size ? '<div class="sizebox"><b>サイズ：</b>' + esc(it.size) + "</div>" : "")
@@ -117,7 +122,7 @@
       + linksRow(it)
       + progressBar(it)
       + datesRow(it)
-      + '<div class="more"><button type="button" class="btn ghost small" data-open="' + esc(it.id) + '">詳細・タスク' + (Files.count(it.id) ? "（ファイル " + Files.count(it.id) + "）" : "") + '</button>' + (canWrite() ? '<button type="button" class="btn ghost small" data-action="item-edit" data-id="' + esc(it.id) + '">編集</button>' : "") + '</div>'
+      + '<div class="more"><button type="button" class="btn ghost small" data-open="' + esc(it.id) + '">詳細・タスク' + (Files.count(it.id) ? "（ファイル " + Files.count(it.id) + "）" : "") + '</button></div>'
       + "</article>";
   }
 
@@ -125,9 +130,17 @@
   function visibleItems(all) {
     const f = ui.filter;
     const filtered = E.filterItems(all, { area: ui.area, cat: f.cat, person: f.person, title: f.title, showFinished: f.showFinished }, P);
-    return E.sortItems(filtered, f.sort, P);
+    return E.sortItems(filtered, ui.sort[ui.tab] || "prio", P);
   }
 
+
+  /** いまの並び順を、言葉で出す */
+  const SORT_NOTE = {
+    prio: "優先度が高い順（高 → 中 → 低 → なし）。同じ優先度の中は、期限が近い順",
+    due: "期限が近い順。同じ期限の中は、優先度が高い順", std: "種類ごと。種類の中は、優先度が高い順", no: "No.の順", ball: "ボールの持ち主ごと。同じ人の中は、優先度が高い順"
+  };
+  const prioName = function (it) { return it.finished ? "完了・取りやめ" : it.priority ? "優先度 " + PRIO[it.priority] : "優先度なし"; };
+  const prioClass = function (it) { return it.finished ? "" : it.priority || ""; };
 
   /* ---------- 領域（大項目）のまとまりと折りたたみ ---------- */
   const collapsed = {};
@@ -174,7 +187,10 @@
     const body = areaSections(list).map(function (sec) {
       const key = "items:" + sec.area.id;
       const head = secHead(key, sec.area, secStats(sec.items));
-      return '<section class="asec" style="--ac:' + sec.area.color + '">' + head + (isOpen(key) ? '<div class="items">' + sec.items.map(card).join("") + "</div>" : "") + "</section>";
+      return '<section class="asec" style="--ac:' + sec.area.color + '">' + head + (isOpen(key) ? '<div class="items">' + sec.items.map(function (it, i) {
+        const name = prioName(it), head = ui.sort.items === "prio" && sec.items.some(function (x) { return x.priority; }) && (!i || prioName(sec.items[i - 1]) !== name);
+        return (head ? '<h4 class="pgroup ' + prioClass(it) + '">' + name + ' <span class="num">' + sec.items.filter(function (x) { return prioName(x) === name; }).length + "件</span></h4>" : "") + card(it);
+      }).join("") + "</div>" : "") + "</section>";
     }).join("");
     $("f-count").textContent = list.length + " / " + all.length + " 件";
     return (ui.area === "all" || ui.area === "seisaku" ? mats : "") + foldControls() + (body || '<p class="empty">条件に合うものはありません</p>');
@@ -183,19 +199,22 @@
   /* ---------- 画面2: いまのボール ---------- */
   function viewBall(all) {
     const list = E.filterItems(all, { area: ui.area, cat: ui.filter.cat, person: ui.filter.person, title: ui.filter.title, showFinished: true }, P);
-    const groups = E.groupByBall(list, P, { showFinished: ui.filter.showFinished });
+    const groups = E.groupByBall(list, P, { showFinished: ui.filter.showFinished, sort: ui.sort.ball });
     const live = list.filter(function (i) { return !i.finished; });
     const pills = Object.keys(P).map(function (id) {
-      return '<span class="pill"><i class="dot" style="--c:' + color(id) + '"></i>' + esc(P[id].name) + ' <b class="num">' + live.filter(function (i) { return i.ball === id; }).length + "</b></span>";
-    }).join("") + '<span class="pill"><i class="dot"></i>未設定 <b class="num">' + live.filter(function (i) { return !i.ball; }).length + "</b></span>";
+      return '<span class="pill"><i class="dot" style="--c:' + color(id) + '"></i>' + esc(P[id].name) + ' <b class="num">' + live.filter(function (i) { return E.holds(i, id); }).length + "</b></span>";
+    }).join("") + '<span class="pill"><i class="dot"></i>未設定 <b class="num">' + live.filter(function (i) { return !holdersOf(i).length; }).length + "</b></span>";
 
-    const mini = function (it) {
+    const mini = function (it, key) {
       const late = it.due.level === "over";
       const cur = it.cur === null ? (it.cancelled ? "取りやめ" : "完了") : areaOf(it).stages[it.cur] + "：" + stLabel(it, it.cur, it.stages[it.cur]);
-      return '<button type="button" class="mini' + (late ? " late" : "") + '" style="--c:' + color(it.ball) + '" data-open="' + esc(it.id) + '" draggable="' + (it.finished || !canWrite() ? "false" : "true") + '" data-id="' + esc(it.id) + '">'
-        + '<span class="t">' + achip(it) + noTag(it) + esc(it.name) + "</span>"
+      const others = holdersOf(it).filter(function (id) { return id !== key; });
+      return '<div class="mini' + (late ? " late" : "") + '" style="--c:' + color(key === "__done" ? null : key) + '" data-open="' + esc(it.id) + '" draggable="' + (it.finished || !canWrite() ? "false" : "true") + '" data-id="' + esc(it.id) + '">'
+        + '<div class="mhd"><span>' + prioChip(it) + achip(it) + "</span>" + editBtn(it) + "</div>"
+        + '<button type="button" class="t">' + noTag(it) + esc(it.name) + "</button>"
         + (it.next ? '<span class="nx">' + esc(it.next.text) + "</span>" : "")
-        + '<span class="meta">' + (it.next ? dueChip(it.due) : "") + prioChip(it) + '<span class="st ' + (it.cur === null ? "done" : it.stages[it.cur]) + '">' + esc(cur) + "</span></span></button>";
+        + (others.length && key !== "__done" ? '<span class="balls"><span class="lb">いっしょに持つ人</span>' + others.map(personBadge).join("") + "</span>" : "")
+        + '<span class="meta">' + (it.next ? dueChip(it.due) : "") + '<span class="st ' + (it.cur === null ? "done" : it.stages[it.cur]) + '">' + esc(cur) + "</span></span></div>";
     };
     const cols = groups.map(function (g) {
       const isDone = g.key === "__done";
@@ -203,10 +222,10 @@
       const role = isDone ? "全工程が終わったもの" : g.key ? P[g.key].title + (P[g.key].org === "外部" ? "（外部）" : "") : "担当が決まっていないもの";
       return '<section class="col" style="--c:' + (isDone ? "var(--ok)" : color(g.key)) + '" data-ball="' + (g.key == null ? "" : esc(g.key)) + '">'
         + '<h2><span>' + esc(name) + '<span class="role">' + esc(role) + '</span></span><span class="cnt num">' + g.list.length + "</span></h2>"
-        + (g.list.length ? g.list.map(mini).join("") : '<p class="empty">いま持っているものはありません</p>') + "</section>";
+        + (g.list.length ? g.list.map(function (it) { return mini(it, g.key); }).join("") : '<p class="empty">いま持っているものはありません</p>') + "</section>";
     }).join("");
     $("f-count").textContent = live.length + " 件が進行中";
-    return '<div class="sumbar">' + pills + '</div><div class="cols">' + cols + '</div><p class="note">カードを別の列へドラッグすると、ボールの持ち主が変わります（この仮版ではブラウザ内に保存）。「黒田」列は、クライアントの承認待ちです。</p>';
+    return '<div class="sumbar">' + pills + '</div><div class="cols">' + cols + '</div><p class="note">カードを別の列へドラッグすると、その列の人にボールが移ります。いっしょに持っている人は、そのまま残ります。何人かで持つときは、カードを開いて「ボールの持ち主」で選びます。</p>';
   }
 
   /* ---------- 画面3: スケジュール ---------- */
@@ -245,7 +264,7 @@
       });
       if (!it.milestones.length) inner += '<span class="g-none">日程未定</span>';
       return '<div class="g-row' + (it.done ? " complete" : "") + '"><div class="g-label click areabar" style="--ac:' + areaColor(it.area) + '" data-open="' + esc(it.id) + '" title="' + esc(it.name) + '">'
-        + (it.done ? '<span style="color:var(--ok);font-weight:700">✓</span>' : '<i class="dot" style="--c:' + color(it.ball) + '"></i>') + noTag(it) + esc(it.name) + "</div>"
+        + (it.done ? '<span style="color:var(--ok);font-weight:700">✓</span>' : ballDots(it)) + (it.priority && !it.finished ? '<span class="prio ' + it.priority + '" title="優先度">' + PRIO[it.priority] + "</span>" : "") + '<span class="gname">' + noTag(it) + esc(it.name) + "</span>" + editBtn(it) + "</div>"
         + '<div class="g-track" data-open="' + esc(it.id) + '" style="width:' + W + "px;" + grid + 'cursor:pointer">' + offs + inner + "</div></div>";
     };
 
@@ -257,9 +276,10 @@
       rows += '<div class="g-row area" style="--ac:' + sec.area.color + '"><div class="g-label' + (canFold() ? " click" : "") + '"' + (canFold() ? ' data-toggle="' + key + '"' : "") + ">"
         + (canFold() ? (open ? "▼ " : "▶ ") : "") + esc(sec.area.name) + ' <span class="num" style="font-weight:400;opacity:.85">' + live + '件</span></div><div class="g-track" style="width:' + W + 'px"></div></div>';
       if (!open) return;
-      let lastCat = "";
+      let lastCat = null;
+      const by = ui.sort.schedule, headOf = by === "std" ? function (i) { return i.cat || "種類なし"; } : by === "prio" ? prioName : null; // 見出しは、並び順に合わせる
       sec.items.forEach(function (it) {
-        if (it.cat !== lastCat) { rows += '<div class="g-row cat" style="--ac:' + sec.area.color + '"><div class="g-label" style="padding-left:18px">' + esc(it.cat) + '</div><div class="g-track" style="width:' + W + 'px"></div></div>'; lastCat = it.cat; }
+        if (headOf && headOf(it) !== lastCat) { rows += '<div class="g-row cat" style="--ac:' + sec.area.color + '"><div class="g-label" style="padding-left:18px">' + esc(headOf(it)) + '</div><div class="g-track" style="width:' + W + 'px"></div></div>'; lastCat = headOf(it); }
         rows += itemRow(it);
       });
     });
@@ -278,10 +298,11 @@
       + '<span class="ttl">' + esc(t.title) + (t.status === "doing" ? ' <span class="st doing">作業中</span>' : "") + "</span>"
       + (withSrc ? '<span class="src" data-open="' + esc(t.itemId) + '"><span class="achip" style="--ac:' + areaColor(t.area) + '">' + esc((BASE.meta.areas.find(function (a) { return a.id === t.area; }) || { name: "" }).name) + "</span>" + noTag({ no: t.itemNo }) + esc(t.itemName) + "</span>" : "")
       + '<span class="who">' + (p ? '<span class="ball" style="--c:' + color(t.assignee) + '">' + esc(p.name) + "</span>" : '<span class="ball none">担当なし</span>') + "</span>"
-      + (t.status === "done" ? '<span class="chip quiet">完了</span>' : dueChip(t.dl)) + "</div>";
+      + (t.status === "done" ? '<span class="chip quiet">完了</span>' : dueChip(t.dl))
+      + (canWrite() ? '<button type="button" class="btn ghost small edit" data-action="task-edit" data-item="' + esc(t.itemId) + '" data-id="' + esc(t.id) + '" aria-label="' + esc(t.title) + ' を編集">✎ 編集</button>' : "<span></span>") + "</div>";
   }
   function viewTasks(all) {
-    const list = E.filterItems(all, { area: ui.area, cat: ui.filter.cat, person: "all", title: "all", showFinished: ui.filter.showFinished }, P);
+    const list = E.sortItems(E.filterItems(all, { area: ui.area, cat: ui.filter.cat, person: "all", title: "all", showFinished: ui.filter.showFinished }, P), ui.sort.tasks, P);
     const keep = function (t) {
       if (ui.filter.person !== "all" && t.assignee !== ui.filter.person) return false;
       if (ui.filter.title !== "all" && !(P[t.assignee] && P[t.assignee].title === ui.filter.title)) return false;
@@ -304,9 +325,9 @@
         const blocks = groups.map(function (g) {
           const ik = "tasks:item:" + g.it.id, io = !collapsed[ik];
           const pr = g.it.progress;
-          return '<div class="iblock"><button type="button" class="ihead" data-toggle="' + ik + '" aria-expanded="' + io + '"><span class="caret" aria-hidden="true">' + (io ? "▼" : "▶") + "</span>" + noTag(g.it) + "<b>" + esc(g.it.name) + "</b>"
-            + (g.it.finished ? '<span class="donebadge">完了</span>' : ballBadge(g.it.ball)) + '<span class="note num" style="margin:0">タスク ' + pr.done + "/" + pr.total + "</span>"
-            + (g.it.next && !g.it.finished ? dueChip(g.it.due, "項目の期限 ") : "") + "</button>"
+          return '<div class="iblock"><div class="ibar"><button type="button" class="ihead" data-toggle="' + ik + '" aria-expanded="' + io + '"><span class="caret" aria-hidden="true">' + (io ? "▼" : "▶") + "</span>" + prioChip(g.it) + noTag(g.it) + "<b>" + esc(g.it.name) + "</b>"
+            + (g.it.finished ? '<span class="donebadge">完了</span>' : ballBadges(g.it)) + '<span class="note num" style="margin:0">タスク ' + pr.done + "/" + pr.total + "</span>"
+            + (g.it.next && !g.it.finished ? dueChip(g.it.due, "項目の期限 ") : "") + "</button>" + editBtn(g.it) + "</div>"
             + (io ? g.tasks.map(function (t) { return taskRow(Object.assign({}, t, { itemId: g.it.id, itemName: g.it.name, itemNo: g.it.no, area: g.it.area }), false); }).join("") : "") + "</div>";
         }).join("");
         return '<section class="asec" style="--ac:' + sec.area.color + '">' + head + (isOpen(key) ? '<div class="tgroup">' + blocks + "</div>" : "") + "</section>";
@@ -332,8 +353,8 @@
     const rows = ids.map(function (id) {
       const p = P[id];
       return '<tr><td><i class="dot" style="--c:' + esc(p.color) + '"></i> ' + esc(p.name) + (p.client ? ' <span class="tag">クライアント</span>' : "") + (id === myPersonId() ? ' <span class="tag area">あなた</span>' : "") + "</td><td>" + esc(p.title) + "</td><td>" + esc(p.org) + '</td><td><span class="perm ' + esc(p.perm) + '">' + esc(E.PERMS[p.perm] || "") + '</span></td>' + (admin ? '<td class="c">' + (p.login ? esc(p.login) : "－") + '</td><td class="c">' + (p.email ? "○" : "－") + "</td>" : "") + '<td class="c num">'
-        + live.filter(function (i) { return i.ball === id; }).length + '</td><td class="c num">' + tasks.filter(function (t) { return t.assignee === id && t.status !== "done"; }).length + "</td>"
-        + (admin ? '<td><button type="button" class="btn ghost small" data-action="person-edit" data-id="' + esc(id) + '">編集</button></td>' : "") + "</tr>";
+        + live.filter(function (i) { return E.holds(i, id); }).length + '</td><td class="c num">' + tasks.filter(function (t) { return t.assignee === id && t.status !== "done"; }).length + "</td>"
+        + (admin ? '<td><button type="button" class="btn ghost small" data-action="person-edit" data-id="' + esc(id) + '">✎ 編集</button></td>' : "") + "</tr>";
     }).join("");
     const yes = '<td class="c yes">○</td>', no = '<td class="c no-cell">－</td>';
     const matrix = [
@@ -362,20 +383,20 @@
     viewing = id;
     const cw = canWrite();
     $("dlg-title").textContent = (it.no ? "No." + it.no + " " : "") + it.name + "（" + areaOf(it).name + "）";
-    const opts = '<option value="">未設定</option>' + Object.keys(P).map(function (k) { return '<option value="' + esc(k) + '"' + (it.ball === k ? " selected" : "") + ">" + esc(P[k].name) + "（" + esc(P[k].title) + "）</option>"; }).join("");
     const tasks = it.tasks.length ? it.tasks.map(function (t) {
       return '<div class="trow ' + (t.status === "done" ? "done" : "") + '" style="grid-template-columns:28px minmax(0,1fr) auto auto auto"><input type="checkbox" data-task="' + esc(t.id) + '" ' + (t.status === "done" ? "checked" : "") + (cw ? "" : " disabled") + ' aria-label="完了にする"><span class="ttl">' + esc(t.title) + (t.status === "doing" ? ' <span class="st doing">作業中</span>' : "") + '</span><span class="ball" style="--c:' + color(t.assignee) + '">' + esc(pname(t.assignee)) + "</span>" + (t.status === "done" ? '<span class="chip quiet">完了</span>' : dueChip(t.dl))
-        + (cw ? '<button type="button" class="btn ghost small" data-action="task-edit" data-item="' + esc(it.id) + '" data-id="' + esc(t.id) + '">編集</button>' : "<span></span>") + "</div>";
+        + (cw ? '<button type="button" class="btn ghost small" data-action="task-edit" data-item="' + esc(it.id) + '" data-id="' + esc(t.id) + '">✎ 編集</button>' : "<span></span>") + "</div>";
     }).join("") : '<p class="empty">タスクはまだありません</p>';
     const ms = it.milestones.length ? '<ul class="mslist">' + it.milestones.map(function (m) { return '<li class="' + (m.n < today ? "past" : "") + '"><span class="d">' + E.fmtMD(m.n) + "</span><span>" + esc(m.label) + '</span><span class="tag">' + esc(E.KINDS[m.kind]) + "</span></li>"; }).join("") + "</ul>" : '<p class="empty">日程は未定です</p>';
-    $("dlg-body").innerHTML = (cw ? '<div class="row"><button type="button" class="btn small" data-action="item-edit" data-id="' + esc(it.id) + '">項目を編集</button></div>' : "")
+    $("dlg-act").innerHTML = editBtn(it);
+    $("dlg-body").innerHTML = (it.priority ? "<div>" + prioChip(it) + "</div>" : "")
       + pipe(it)
       + (it.next ? '<div class="nextbox"><b>次：</b>' + esc(it.next.text) + " " + dueChip(it.due, "期限 ") + (it.wait ? '<br><span class="note">' + esc(it.wait) + "</span>" : "") + "</div>" : "")
       + (it.size ? '<div class="sizebox"><b>サイズ：</b>' + esc(it.size) + "</div>" : "")
       + fieldsRow(it, true)
       + costTable(it)
       + linksRow(it)
-      + '<label class="field">ボールの持ち主<select data-ballsel="' + esc(it.id) + '"' + (cw ? "" : " disabled") + ">" + opts + "</select></label>"
+      + (cw ? Editor.ballPick({ item: it.id, sel: holdersOf(it) }) : ballBadges(it))
       + "<h4>タスク</h4>" + tasks
       + (cw ? '<div class="row"><button type="button" class="btn ghost small" data-action="task-new" data-item="' + esc(it.id) + '">＋ タスクを追加</button></div>' : "")
       + Files.itemSection(it.id)
@@ -398,7 +419,6 @@
     set("f-cat", '<option value="all">すべて</option>', cats.map(function (c) { return [c, c]; }), ui.filter.cat);
     set("f-person", '<option value="all">全員</option>', Object.keys(P).map(function (k) { return [k, P[k].name]; }), ui.filter.person);
     set("f-title", '<option value="all">すべて</option>', titles.map(function (t) { return [t, t]; }), ui.filter.title);
-    set("f-sort", "", E.SORTS, ui.filter.sort);
     $("f-showdone").checked = ui.filter.showFinished;
   }
 
@@ -453,11 +473,13 @@
     }
     const views = { schedule: viewSchedule, items: viewItems, ball: viewBall, tasks: viewTasks, members: viewMembers };
     const keepScroll = main.querySelector(".gantt") ? main.querySelector(".gantt").scrollLeft : null;
-    main.innerHTML = views[ui.tab](all);
+    // 並び順は、画面ごとに覚える。効かない画面では選べないようにする
+    const sorted = ui.sort[ui.tab] && !(ui.tab === "tasks" && ui.taskBy !== "item");
+    $("f-sort").innerHTML = sorted ? E.SORTS.filter(function (s) { return ui.tab !== "ball" || /^(prio|due|no)$/.test(s[0]); }).map(function (s) { return '<option value="' + s[0] + '"' + (s[0] === ui.sort[ui.tab] ? " selected" : "") + ">" + s[1] + "</option>"; }).join("") : "<option>" + (ui.tab === "tasks" ? "期限が近い順" : "－") + "</option>";
+    $("f-sort").disabled = !sorted;
+    main.innerHTML = (sorted ? '<p class="sortnote"><b>並び順：</b>' + SORT_NOTE[ui.sort[ui.tab]] + "</p>" : "") + views[ui.tab](all);
     Files.hydrate();
     document.querySelectorAll(".tabs button").forEach(function (b) { b.setAttribute("aria-selected", String(b.dataset.tab === ui.tab)); });
-    // 並び順は一覧系だけで効く
-    $("f-sort").disabled = !(ui.tab === "items" || ui.tab === "schedule");
     $("f-person").disabled = ui.tab === "members";
     const g = main.querySelector(".gantt");
     if (g) {
@@ -605,11 +627,11 @@
   document.addEventListener("change", function (e) {
     const t = e.target;
     if (Editor.onChange(e)) return;
-    const map = { "f-cat": "cat", "f-person": "person", "f-title": "title", "f-sort": "sort" };
+    const map = { "f-cat": "cat", "f-person": "person", "f-title": "title" };
+    if (t.id === "f-sort") { ui.sort[ui.tab] = t.value; render(); return; }
     if (map[t.id]) { ui.filter[map[t.id]] = t.value; render(); return; }
     if (t.id === "f-showdone") { ui.filter.showFinished = t.checked; render(); return; }
     if (t.dataset && t.dataset.task) { Editor.setTaskStatus(t.dataset.task, t.checked ? "done" : "todo"); return; }
-    if (t.dataset && t.dataset.ballsel) { Editor.setBall(t.dataset.ballsel, t.value === "" ? null : t.value); }
   });
   document.addEventListener("input", function (e) { Editor.onInput(e); });
   document.addEventListener("submit", async function (e) {
@@ -624,7 +646,7 @@
   // ドラッグでボールを渡す（編集できる人だけ）
   document.addEventListener("dragstart", function (e) {
     const m = e.target.closest && e.target.closest(".mini[data-id]");
-    if (m && canWrite()) { e.dataTransfer.setData("text/plain", m.dataset.id); e.dataTransfer.effectAllowed = "move"; }
+    if (m && canWrite()) { const c = m.closest(".col"); e.dataTransfer.setData("text/plain", m.dataset.id); e.dataTransfer.setData("text/x-from", c ? c.dataset.ball : ""); e.dataTransfer.effectAllowed = "move"; }
   });
   document.addEventListener("dragover", function (e) {
     const c = e.target.closest && e.target.closest(".col");
@@ -641,8 +663,11 @@
     const id = e.dataTransfer.getData("text/plain");
     const to = c.dataset.ball;
     if (!id || to === "__done" || !canWrite()) return;
-    Editor.setBall(id, to === "" ? null : to);
-    toast("ボールを渡しました");
+    const from = e.dataTransfer.getData("text/x-from"), it = currentItems().find(function (i) { return i.id === id; });
+    if (!it || from === to) return;
+    // 元の列の人から、この列の人へ。いっしょに持っている人は残す
+    const rest = holdersOf(it).filter(function (p) { return p !== from && p !== to; });
+    Editor.setBall(id, to === "" ? rest : [to].concat(rest));
   });
 
   $("dlg").addEventListener("close", function () { viewing = null; if (!$("dlg").open) document.body.appendChild($("toast")); });
