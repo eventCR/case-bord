@@ -16,7 +16,7 @@
     project: null,                   // いま開いている案件の ID
     search: false
   };
-  const raw = { config: null, people: {}, items: {} };
+  const raw = { config: null, people: {}, items: {}, files: [] };
   let handlers = {}, token = null, version = null, started = false, waiters = [], pollTimer = null, chain = Promise.resolve();
   const TOKEN_KEY = "board.token", PROJECT_KEY = "board.project";
 
@@ -43,7 +43,7 @@
     const c = raw.config || {};
     return {
       meta: c.meta || null, events: c.events || [], materials: c.materials || [], access: c.access || {},
-      people: clone(raw.people),
+      people: clone(raw.people), files: clone(raw.files),
       items: Object.keys(raw.items).map(function (k) { return clone(raw.items[k]); })
         .sort(function (a, b) { return (a.no == null ? 9999 : a.no) - (b.no == null ? 9999 : b.no); })
     };
@@ -108,6 +108,7 @@
     rememberProject(state.project);
     raw.config = r.config || null;
     raw.people = r.people || {};
+    raw.files = r.files || [];
     raw.items = {};
     (r.items || []).forEach(function (it) { raw.items[it.id] = it; });
     state.perms = { isOwner: r.me.role === "admin", isAdmin: r.me.role === "admin", canWrite: r.me.role !== "viewer" };
@@ -170,6 +171,11 @@
       for (let i = 0; i < items.length; i++) { onProgress && onProgress(i + 1); await api("setItem", { project: pj, item: items[i] }); }
     }).then(reload);
   }
+  /* ファイル：送る・読む・消す。中身はサーバーがドライブに保存し、ログインした人にだけ返す。 */
+  const uploadFile = function (f) { const pj = state.project; return write(function () { return api("uploadFile", Object.assign({ project: pj }, f)); }); };
+  const getFile = function (id) { return api("getFile", { project: state.project, id: id }); };
+  const getThumbs = function (ids) { return api("getThumbs", { project: state.project, ids: ids }).then(function (r) { return r.thumbs; }); };
+  const deleteFile = function (id) { const pj = state.project; return write(function () { return api("deleteFile", { project: pj, id: id }); }).then(reload); };
   const deleteItem = function (id) { const pj = state.project; delete raw.items[id]; emit(); return write(function () { return api("deleteItem", { project: pj, id: id }); }); };
   const setPerson = function (id, p) { const pj = state.project, c = clone(p); raw.people[id] = c; emit(); return write(function () { return api("setPerson", { project: pj, id: id, person: c }); }); };
   const deletePerson = function (id) { const pj = state.project; return write(function () { return api("deletePerson", { project: pj, id: id }); }).then(reload); };
@@ -203,6 +209,7 @@
 
   window.BoardStore = {
     state: state, init: init, newId: newId, blankConfig: blankConfig,
+    uploadFile: uploadFile, getFile: getFile, getThumbs: getThumbs, deleteFile: deleteFile,
     reload: reload, saveItems: saveItems, setItem: setItem, deleteItem: deleteItem, setPerson: setPerson, deletePerson: deletePerson, setConfig: setConfig,
     seed: seed, searchUsers: async function () { return []; }, profiles: async function () { return {}; },
     listUsers: listUsers, setUser: setUser, renameUser: renameUser, deleteUser: deleteUser, sendDigests: sendDigests,

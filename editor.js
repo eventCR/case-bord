@@ -73,7 +73,8 @@
       + '<label class="field">待ちの理由（任意）<input id="ie-wait" value="' + esc(it.wait || "") + '"></label></div>'
       + '<label class="field">サイズ（任意）<input id="ie-size" value="' + esc(it.size || "") + '"></label>'
       + '<label class="field">補足項目（1行に1つ「名前: 内容」。発注先・数量・金額など）<textarea id="ie-fields" rows="3" spellcheck="false">' + esc(fieldsTxt) + "</textarea></label>"
-      + '<label class="field">資料リンク（1行に1つ「名前 | https://…」）<textarea id="ie-links" rows="2" spellcheck="false">' + esc(lkTxt) + "</textarea></label>"
+      + '<label class="field">画像・ファイルを付ける（1つ 10MB まで。いくつでも選べます）<input id="ie-files" type="file" multiple></label>'
+      + '<details' + (lkTxt ? " open" : "") + '><summary class="note">URL で付ける</summary><label class="field">1行に1つ「名前 | https://…」<textarea id="ie-links" rows="2" spellcheck="false">' + esc(lkTxt) + "</textarea></label></details>"
       + '<label class="field">メモ<textarea id="ie-note" rows="3">' + esc(it.note || "") + "</textarea></label>"
       + '<label class="field">日程（1行に1つ「名前, 2026-12-24, 種類」。種類：仕様提供／提案／お戻し／作成／入稿／発注／締切／納品）<textarea id="ie-ms" rows="6" spellcheck="false">' + esc(msTxt) + "</textarea></label>"
       + '<p class="err" id="ie-err" hidden></p>'
@@ -159,14 +160,20 @@
     item.next = nt || nd ? { text: nt, due: nd || null } : null;
     item.ms = ms.value;
     if (links.value.length) item.links = links.value; else delete item.links;
+    const Files = window.BoardFiles, files = Array.from($("ie-files").files), bad = files.map(Files.problem).filter(Boolean)[0];
+    if (bad) return err("ie-err", bad);
     try { await ctx.store.setItem(item); closeDialog(); ctx.toast("保存しました"); }
-    catch (e) { failToast(e); }
+    catch (e) { failToast(e); return; }
+    if (!files.length) return;
+    const errs = await Files.sendAll(files, { kind: "item", item: item.id }, function (n, all) { ctx.toast("ファイルをアップロードしています… " + n + " / " + all, true); });
+    ctx.toast(errs.length ? "項目は保存しましたが、保存できなかったファイルがあります" : "項目とファイルを保存しました");
+    if (errs.length) window.alert(errs.join("\n") + "\n\n項目の「詳細」から、もう一度追加してください。");
   }
 
   async function deleteItem(id) {
     if (!guard(true)) return;
     const it = ctx.BASE.items.find(function (i) { return i.id === id; });
-    if (!it || !window.confirm("「" + it.name + "」を削除します。元に戻せません。")) return;
+    if (!it || !window.confirm("「" + it.name + "」を削除します。付けたファイルも消えます。元に戻せません。")) return;
     try { await ctx.store.deleteItem(id); closeDialog(); ctx.toast("削除しました"); }
     catch (e) { failToast(e); }
   }
@@ -532,7 +539,7 @@
   async function removeProject(id) {
     const p = (ctx.store.state.projects || []).find(function (x) { return x.id === id; });
     if (!p) return;
-    if (!window.confirm("「" + p.name + "」を削除します。項目・メンバーもすべて消えて、元に戻せません。よろしいですか？")) return;
+    if (!window.confirm("「" + p.name + "」を削除します。項目・メンバーもすべて消えて、元に戻せません（アップロードしたファイルは、保存先のドライブには残ります）。よろしいですか？")) return;
     try { ctx.beginSwitch(); await ctx.store.deleteProject(id); openProjects(); ctx.toast("削除しました"); } catch (e) { ctx.endSwitch(); failToast(e); }
   }
 

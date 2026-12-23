@@ -4,9 +4,10 @@
 (function () {
   "use strict";
   const E = window.BoardEngine;
+  const Files = window.BoardFiles;
   const store = window.BoardStore, Editor = window.BoardEditor, Exporter = window.BoardExport;
   // 画面が見るデータ。共有データベースの内容が届くたびに applyData() が中身を入れ替える。
-  const BASE = { meta: { title: "案件ボード", updated: "", areas: [], holidays: [] }, people: {}, items: [], events: [], materials: [], access: {} };
+  const BASE = { meta: { title: "案件ボード", updated: "", areas: [], holidays: [] }, people: {}, items: [], events: [], materials: [], files: [], access: {} };
   const state = { loaded: false, empty: false, demo: false, status: "", info: "", switching: false };
 
   /* ---------- 小さな道具 ---------- */
@@ -105,7 +106,7 @@
       + linksRow(it)
       + progressBar(it)
       + datesRow(it)
-      + '<div class="more"><button type="button" class="btn ghost small" data-open="' + esc(it.id) + '">詳細・タスク</button>' + (canWrite() ? '<button type="button" class="btn ghost small" data-action="item-edit" data-id="' + esc(it.id) + '">編集</button>' : "") + '</div>'
+      + '<div class="more"><button type="button" class="btn ghost small" data-open="' + esc(it.id) + '">詳細・タスク' + (Files.count(it.id) ? "（ファイル " + Files.count(it.id) + "）" : "") + '</button>' + (canWrite() ? '<button type="button" class="btn ghost small" data-action="item-edit" data-id="' + esc(it.id) + '">編集</button>' : "") + '</div>'
       + "</article>";
   }
 
@@ -152,12 +153,12 @@
 
   /* ---------- 画面1: 一覧・資料 ---------- */
   function viewItems(all) {
-    const list = visibleItems(all);
+    const list = visibleItems(all), main = $("main");
     const cats = ["提案資料", "進行資料", "入稿フォーマット"];
-    const mats = '<details class="mats"><summary><b>制作物の共通資料</b>（' + BASE.materials.length + "件）</summary><div class=\"matgrid\">"
+    const mats = '<details class="mats"' + (main && main.querySelector(".mats[open]") ? " open" : "") + '><summary><b>制作物の共通資料</b>（' + (BASE.materials.length + Files.materialCount()) + "件）</summary><div class=\"matgrid\">"
       + cats.map(function (c) {
         const l = BASE.materials.filter(function (m) { return m.cat === c; });
-        return "<div><h4>" + esc(c) + "</h4>" + (l.length ? "<ul>" + l.map(function (m) { return m.url && /^https:\/\//.test(m.url) ? '<li><a href="' + esc(m.url) + '" target="_blank" rel="noopener">' + esc(m.label) + "</a></li>" : "<li>" + esc(m.label) + "</li>"; }).join("") + "</ul>" : '<p class="empty">なし</p>') + "</div>";
+        return "<div><h4>" + esc(c) + "</h4>" + (l.length ? "<ul>" + l.map(function (m) { return m.url && /^https:\/\//.test(m.url) ? '<li><a href="' + esc(m.url) + '" target="_blank" rel="noopener">' + esc(m.label) + "</a></li>" : "<li>" + esc(m.label) + "</li>"; }).join("") + "</ul>" : Files.materialCount() ? "" : '<p class="empty">なし</p>') + Files.materialSection(c) + "</div>";
       }).join("") + "</div></details>";
     const body = areaSections(list).map(function (sec) {
       const key = "items:" + sec.area.id;
@@ -365,10 +366,12 @@
       + '<label class="field">ボールの持ち主<select data-ballsel="' + esc(it.id) + '"' + (cw ? "" : " disabled") + ">" + opts + "</select></label>"
       + "<h4>タスク</h4>" + tasks
       + (cw ? '<div class="row"><button type="button" class="btn ghost small" data-action="task-new" data-item="' + esc(it.id) + '">＋ タスクを追加</button></div>' : "")
+      + Files.itemSection(it.id)
       + "<h4>日程</h4>" + ms
       + (it.note ? '<h4>メモ</h4><p class="note" style="margin:0">' + esc(it.note) + "</p>" : "");
     const d = $("dlg");
     if (!d.open) d.showModal();
+    Files.hydrate();
   }
 
   /* ---------- 描画の司令塔 ---------- */
@@ -439,6 +442,7 @@
     const views = { schedule: viewSchedule, items: viewItems, ball: viewBall, tasks: viewTasks, members: viewMembers };
     const keepScroll = main.querySelector(".gantt") ? main.querySelector(".gantt").scrollLeft : null;
     main.innerHTML = views[ui.tab](all);
+    Files.hydrate();
     document.querySelectorAll(".tabs button").forEach(function (b) { b.setAttribute("aria-selected", String(b.dataset.tab === ui.tab)); });
     // 並び順は一覧系だけで効く
     $("f-sort").disabled = !(ui.tab === "items" || ui.tab === "schedule");
@@ -519,9 +523,9 @@
   }
 
   let toastTimer;
-  function toast(msg) {
+  function toast(msg, keep) {
     const t = $("toast"); t.textContent = msg; t.hidden = false;
-    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.hidden = true; }, 2800);
+    clearTimeout(toastTimer); if (!keep) toastTimer = setTimeout(function () { t.hidden = true; }, 2800);
   }
 
   /* ---------- 共有データの受け取り ---------- */
@@ -533,6 +537,7 @@
     BASE.items = d.items || [];
     BASE.events = d.events || [];
     BASE.materials = d.materials || [];
+    BASE.files = d.files || [];
     BASE.access = d.access || {};
     Object.keys(P).forEach(function (k) { delete P[k]; });
     Object.assign(P, d.people || {});
@@ -634,6 +639,7 @@
     demo: function () { return window.BOARD_DATA; }
   };
   Editor.init(ctx);
+  Files.init(ctx, Editor.ui);
   window.BoardMinutes.init(ctx, Editor.ui);
 
   renderChrome();

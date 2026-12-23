@@ -1,15 +1,17 @@
 /*
  * minutes.js — 議事録から作成。
  * Gemini に渡す指示文を作り、Gemini の答え（JSON）を貼り付けて、確認してから一括で登録する。
- * ファイル一覧（名前と URL）を貼ると、項目名と照らしてリンクを当てこむ。
+ * 選んだファイル（または URL の一覧）は、項目名と照らして当てこみ、登録のときにアップロードする。
+ * 議事録そのもの（文章・画像など）も、ドライブに保存できる。
  * このページから Gemini や Google ドライブへは繋がない。登録は、確認画面でチェックしたものだけ。
  */
 (function () {
   "use strict";
   let ctx = null, ui = null;
-  let text = { answer: "", files: "" };   // 貼り付けた内容（登録が終わるまで残す）
+  const EMPTY = function () { return { answer: "", files: "", src: "", srcId: null, srcSaved: "", srcFiles: [], newFiles: [] }; };
+  let text = EMPTY();                     // 貼り付けた内容と選んだファイル（登録が終わるまで残す）。srcFiles・newFiles は { id, file, saved }
   let draft = null;                       // 確認中の内容 { project, cards, files }
-  let busy = false;
+  let busy = false, project = null;
   const $ = function (id) { return document.getElementById(id); };
   const clone = function (o) { return JSON.parse(JSON.stringify(o)); };
   const esc = function (s) {
@@ -190,6 +192,7 @@
       const label = (line.slice(0, m.index) + " " + line.slice(m.index + m[0].length)).replace(/^[\s,|"]+|[\s,|"]+$/g, "").slice(0, 200);
       out.push({ label: label || "ファイル", url: m[0], to: label ? guessTarget(label, cards) : "" });
     });
+    text.newFiles.forEach(function (n) { out.push({ label: n.file.name, file: n.file, id: n.id, to: guessTarget(n.file.name, cards) }); });
     out.forEach(function (f) { f.on = !!f.to; });
     return out.slice(0, 300);
   }
@@ -213,24 +216,84 @@
     if (!ui.guard(false)) return;
     if (!ctx.BASE.meta.areas.length) { ctx.toast("先に「設定」で、使う領域を選んでください"); return; }
     if (draft && draft.project === ctx.store.state.project) { renderReview(); return; }
-    if (draft) { draft = null; text = { answer: "", files: "" }; }
+    if (project !== ctx.store.state.project) { draft = null; text = EMPTY(); project = ctx.store.state.project; }
     renderPaste();
   }
+  const keepPaste = function () { text.answer = $("mn-answer").value; text.files = $("mn-files").value; text.src = $("mn-src").value; };
+  const picked = function (list, kind) {
+    return list.map(function (x) {
+      return '<span class="mn-pick">' + esc(x.file.name) + ' <span class="note">' + window.BoardFiles.sizeText(x.file.size) + (x.saved ? "・保存済み" : "") + '</span><button type="button" class="btn ghost small" data-min="unpick" data-kind="' + kind + '" data-id="' + esc(x.id) + '" aria-label="' + esc(x.file.name) + ' を外す">外す</button></span>';
+    }).join("");
+  };
   function renderPaste() {
     ui.openDialog("議事録から作成",
       '<p class="note" style="margin:0">Gemini で議事録を整理して、結果をここに貼り付けます。次の画面で確認するまで、何も登録されません。</p>'
       + "<h4>1. Gemini に渡す</h4>"
-      + '<p style="margin:0">指示文をコピーして Gemini に貼り、その下に議事録を貼って（または添付して）送ります。指示文には、この案件のメンバー名と項目名が入ります。</p>'
-      + '<div class="row" style="margin-top:0"><button type="button" class="btn" data-min="copy">指示文をコピー</button></div>'
+      + '<p style="margin:0">議事録を入れて「指示文をコピー」を押し、Gemini に貼り付けて送ります。指示文には、この案件のメンバー名と項目名も入ります。</p>'
+      + '<label class="field">議事録の文章<textarea id="mn-src" rows="4">' + esc(text.src) + "</textarea></label>"
+      + '<label class="field">議事録の画像・ファイル（文章のファイルは、上の欄に読み込みます）<input type="file" multiple class="mn-pickfile" data-kind="srcFiles"></label>'
+      + '<div id="mn-srcFiles">' + picked(text.srcFiles, "srcFiles") + "</div>"
+      + (text.srcFiles.length ? '<p class="note" style="margin:0">画像・PDF・Word は、Gemini の画面でも同じファイルを添付してください。</p>' : "")
+      + '<div class="row" style="margin-top:0"><button type="button" class="btn" data-min="copy">指示文をコピー</button><button type="button" class="btn ghost" data-min="keep">議事録だけ保存</button></div>'
       + '<details><summary class="note">指示文を見る</summary><textarea id="mn-prompt" class="mn-text" rows="8" readonly>' + esc(prompt()) + "</textarea></details>"
       + '<label class="field">2. Gemini の答えを貼り付ける<textarea id="mn-answer" rows="7" spellcheck="false" placeholder="{ &quot;items&quot;: [ … ] }">' + esc(text.answer) + "</textarea></label>"
-      + '<label class="field">3. ファイル一覧（なくてもよい。1行に1つ「ファイル名 URL」）<textarea id="mn-files" rows="4" spellcheck="false" placeholder="のれん_入稿データ.pdf https://drive.google.com/…">' + esc(text.files) + "</textarea></label>"
-      + '<p class="note" style="margin:0">ファイル名に項目の名前が入っていると、自動で当てこみます。</p>'
+      + '<label class="field">3. 項目に付ける画像・ファイル（なくてもよい。1つ 10MB まで）<input type="file" multiple class="mn-pickfile" data-kind="newFiles"></label>'
+      + '<div id="mn-newFiles">' + picked(text.newFiles, "newFiles") + "</div>"
+      + '<details' + (text.files ? " open" : "") + '><summary class="note">URL で付ける</summary><label class="field">1行に1つ「ファイル名 URL」<textarea id="mn-files" rows="4" spellcheck="false" placeholder="のれん_入稿データ.pdf https://drive.google.com/…">' + esc(text.files) + "</textarea></label></details>"
+      + '<p class="note" style="margin:0">ファイル名に項目の名前が入っていると、付ける項目を自動で選びます。議事録とファイルは、登録するときに保存されます。</p>'
       + '<p class="err" id="mn-err" role="alert" hidden></p>'
+      + '<div id="mn-saved">' + window.BoardFiles.minutesSection() + "</div>"
       + '<div class="row"><button type="button" class="btn" data-min="review">確認画面へ</button><button type="button" class="btn ghost" data-action="close-dialog">閉じる</button></div>');
+    window.BoardFiles.hydrate();
+  }
+  /** ファイルを選んだとき。議事録の文章ファイルは、中身を文章の欄に入れる。 */
+  async function onPick(input) {
+    const kind = input.dataset.kind, files = Array.from(input.files);
+    keepPaste();
+    const bad = files.map(window.BoardFiles.problem).filter(Boolean);
+    for (const f of files) {
+      if (window.BoardFiles.problem(f)) continue;
+      if (kind === "srcFiles" && (/^text\/plain/.test(f.type) || /\.(txt|md)$/i.test(f.name))) { text.src = (text.src ? text.src + "\n\n" : "") + await readText(f); continue; }
+      if (!text[kind].some(function (x) { return x.file.name === f.name && x.file.size === f.size && x.file.lastModified === f.lastModified; })) text[kind].push({ id: ctx.store.newId("f"), file: f });
+    }
+    const top = $("dlg-body").scrollTop;
+    renderPaste();
+    $("dlg-body").scrollTop = top;
+    if (bad.length) ui.err("mn-err", bad.join(" / "));
+  }
+  /** 文字コードは UTF-8、だめなら Shift_JIS（Windows のメモ帳の古い形式）で読む */
+  async function readText(f) {
+    const b = await f.arrayBuffer();
+    try { return new TextDecoder("utf-8", { fatal: true }).decode(b); } catch (e) { return new TextDecoder("shift_jis").decode(b); }
+  }
+  /** 議事録そのものをドライブに保存する。保存したものは、もう一度送らない。 */
+  async function saveMinutes() {
+    const src = text.src.trim();
+    let n = 0;
+    if (src && src !== text.srcSaved) {
+      const f = new File([src], "議事録_" + ctx.E.toIso(ctx.today) + ".txt", { type: "text/plain" });
+      if (!text.srcId || text.srcId.src !== src) text.srcId = { src: src, id: ctx.store.newId("f") };
+      await window.BoardFiles.send(f, { kind: "minutes", id: text.srcId.id });
+      text.srcSaved = src; n += 1;
+    }
+    for (const x of text.srcFiles) { if (!x.saved) { await window.BoardFiles.send(x.file, { kind: "minutes", id: x.id }); x.saved = true; n += 1; } }
+    return n;
+  }
+  async function keepMinutes(btn) {
+    keepPaste();
+    if (!text.src.trim() && !text.srcFiles.length) return ui.err("mn-err", "保存する議事録を入れてください");
+    btn.disabled = true; btn.textContent = "保存しています…";
+    try {
+      const n = await saveMinutes();
+      await ctx.store.reload();
+      ctx.toast(n ? "議事録を保存しました" : "この議事録は、もう保存してあります");
+      if ($("mn-src")) { keepPaste(); renderPaste(); }
+    } catch (e) { btn.disabled = false; btn.textContent = "議事録だけ保存"; if ($("mn-err")) ui.err("mn-err", "保存できませんでした：" + (e.message || "")); else ctx.toast("議事録を保存できませんでした"); }
   }
   async function copyPrompt() {
     const el = $("mn-prompt");
+    keepPaste();
+    el.value = prompt() + text.src;
     try { await navigator.clipboard.writeText(el.value); ctx.toast("指示文をコピーしました"); }
     catch (e) {
       el.closest("details").open = true; el.focus(); el.select();
@@ -239,13 +302,13 @@
     }
   }
   function toReview() {
-    text = { answer: $("mn-answer").value, files: $("mn-files").value };
-    if (!text.answer.trim() && !text.files.trim()) return ui.err("mn-err", "Gemini の答えか、ファイル一覧を貼り付けてください");
+    keepPaste();
+    if (!text.answer.trim() && !text.files.trim() && !text.newFiles.length) return ui.err("mn-err", "Gemini の答えを貼り付けるか、項目に付けるファイルを選んでください");
     let cards = [];
     try { if (text.answer.trim()) cards = parseAnswer(text.answer).map(toCard); }
     catch (e) { return ui.err("mn-err", e.message); }
     const files = parseFiles(text.files, cards);
-    if (text.files.trim() && !files.length) return ui.err("mn-err", "ファイル一覧に、https:// から始まる URL がありません");
+    if (text.files.trim() && files.length === text.newFiles.length) return ui.err("mn-err", "「URL で付ける」の欄に、https:// から始まる URL がありません");
     if (!cards.length && !files.length) return ui.err("mn-err", "登録できる内容がありませんでした");
     draft = { project: ctx.store.state.project, cards: cards, files: files };
     renderReview();
@@ -290,7 +353,7 @@
     const targets = [["", "選んでください"]].concat(cs.filter(function (c) { return !c.target; }).map(function (c) { return ["c:" + c.id, "新規：" + (c.name || "（名前なし）")]; }), items().map(function (i) { return ["i:" + i.id, itemLabel(i)]; }));
     const files = draft.files.map(function (f, i) {
       if (!targets.some(function (t) { return t[0] === f.to; })) { const c = cs.find(function (x) { return "c:" + x.id === f.to; }); f.to = c && c.target ? "i:" + c.target : ""; if (!f.to) f.on = false; }
-      return '<div class="mn-file" data-file="' + i + '"><label class="check"><input type="checkbox" class="mn-fchk" ' + (f.on ? "checked" : "") + '> <a href="' + esc(f.url) + '" target="_blank" rel="noopener noreferrer">' + esc(f.label) + "</a></label>"
+      return '<div class="mn-file" data-file="' + i + '"><label class="check"><input type="checkbox" class="mn-fchk" ' + (f.on ? "checked" : "") + "> " + (f.url ? '<a href="' + esc(f.url) + '" target="_blank" rel="noopener noreferrer">' + esc(f.label) + "</a>" : esc(f.label) + ' <span class="note">' + window.BoardFiles.sizeText(f.file.size) + "</span>") + "</label>"
         + '<select class="mn-fto" aria-label="当てこむ項目">' + ui.opt(targets, f.to) + "</select></div>";
     }).join("");
     ui.openDialog("登録する内容を確認",
@@ -298,7 +361,7 @@
       + group("要確認", cs.filter(function (c) { return c.warn.length; }), "はっきりしない点があります。確かめてから、チェックを付けてください。")
       + group("新規", cs.filter(function (c) { return !c.warn.length && !c.target; }))
       + group("既存の更新", cs.filter(function (c) { return !c.warn.length && c.target; }), "同じ名前のタスクと日程は上書きし、ほかは足します。工程の状態は変えません。")
-      + (files ? '<h4 class="mn-h">ファイル（' + draft.files.length + '件）</h4><p class="note" style="margin:0">選んだ項目に、リンクを付けます。</p>' + files : "")
+      + (files ? '<h4 class="mn-h">ファイル（' + draft.files.length + '件）</h4><p class="note" style="margin:0">選んだ項目に付けます。ファイル名に項目の名前が入っていれば、自動で選んであります。</p>' + files : "")
       + '<p class="err" id="mn-err" role="alert" hidden></p>'
       + '<div class="row"><button type="button" class="btn" data-min="save" id="mn-save">チェックしたものを登録</button>'
       + '<button type="button" class="btn ghost" data-min="back">貼り付けに戻る</button>'
@@ -385,15 +448,26 @@
         out[c.id] = it;
       });
       files.forEach(function (f) {
+        if (!f.url) return;
         const it = pick(f.to.slice(2));
         it.links = it.links || [];
         if (!it.links.some(function (l) { return l.url === f.url; })) it.links.push({ label: f.label, url: f.url });
       });
       const list = Object.keys(out).map(function (k) { return out[k]; });
-      await ctx.store.saveItems(list, function (n) { btn.textContent = "登録しています… " + n + " / " + list.length; });
-      draft = null; text = { answer: "", files: "" };
+      if (list.length) await ctx.store.saveItems(list, function (n) { btn.textContent = "登録しています… " + n + " / " + list.length; });
+      const ups = files.filter(function (f) { return f.file; });
+      for (let i = 0; i < ups.length; i++) {
+        if (ups[i].done) continue;
+        btn.textContent = "ファイルを保存しています… " + (i + 1) + " / " + ups.length;
+        await window.BoardFiles.send(ups[i].file, { kind: "item", item: ups[i].to.slice(2), id: ups[i].id });
+        ups[i].done = true;
+      }
+      btn.textContent = "議事録を保存しています…";
+      const kept = await saveMinutes();
+      if (ups.length || kept) await ctx.store.reload();
+      draft = null; text = EMPTY();
       ui.closeDialog();
-      ctx.toast(list.length + " 件の項目に登録しました");
+      ctx.toast((list.length ? list.length + " 件の項目に登録しました" : "") + (ups.length ? (list.length ? "。" : "") + "ファイル " + ups.length + " 件を保存しました" : ""));
     } catch (e) {
       ui.err("mn-err", "登録できませんでした：" + (e.message || "") + "。もう一度押すと、続きから登録します（二重にはなりません）");
       btn.disabled = false; btn.textContent = "チェックしたものを登録";
@@ -407,6 +481,8 @@
     const a = b.dataset.min;
     if (a === "open") open();
     else if (a === "copy") copyPrompt();
+    else if (a === "keep") keepMinutes(b);
+    else if (a === "unpick") { keepPaste(); text[b.dataset.kind] = text[b.dataset.kind].filter(function (x) { return x.id !== b.dataset.id; }); const top = $("dlg-body").scrollTop; renderPaste(); $("dlg-body").scrollTop = top; }
     else if (a === "review") toReview();
     else if (a === "back") { if (window.confirm("貼り付けの画面に戻ります。確認画面で直した内容は消えます。よろしいですか？")) { draft = null; renderPaste(); } }
     else if (a === "save") save();
@@ -418,13 +494,15 @@
     }
   });
   document.addEventListener("change", function (e) {
-    if (!draft || !e.target.classList) return;
+    if (!e.target.classList) return;
+    if (e.target.classList.contains("mn-pickfile")) { onPick(e.target); return; }
+    if (!draft) return;
     if (e.target.classList.contains("mn-target")) { sync(); renderReview(true); }
     else if (e.target.classList.contains("mn-fto") && e.target.value) e.target.closest("[data-file]").querySelector(".mn-fchk").checked = true;
   });
   // 途中で閉じても、直した内容を残す
   $("dlg").addEventListener("close", function () {
-    if ($("mn-answer")) text = { answer: $("mn-answer").value, files: $("mn-files").value };
+    if ($("mn-answer")) keepPaste();
     else sync();
   });
 

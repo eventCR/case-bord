@@ -370,3 +370,19 @@ fieldset.areapick { flex-direction: row; flex-wrap: wrap; gap: 4px 16px; max-hei
 .mn-file { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); padding: 4px 0; }
 .mn-file .check { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .mn-file select { max-width: 260px; }
+.mn-pick { display: inline-flex; gap: 6px; align-items: center; margin: 2px 8px 2px 0; font-size: 12px; overflow-wrap: anywhere; }
+
+/* ---------- ファイル ---------- */
+.bf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin: 6px 0; }
+.bf-tile { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; justify-content: space-between; border: 1px solid var(--line); border-radius: 6px; padding: 6px; background: var(--bg); min-width: 0; }
+.bf-open { display: flex; flex-direction: column; gap: 4px; align-items: center; width: 100%; min-width: 0; border: 0; background: none; padding: 0; cursor: pointer; font-size: 12px; }
+.bf-open img { width: 100%; height: 84px; object-fit: contain; background: var(--off); border-radius: 4px; }
+.bf-ext { display: flex; align-items: center; justify-content: center; width: 100%; height: 84px; background: var(--off); border-radius: 4px; font-weight: 700; color: var(--muted); }
+.bf-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bf-add { position: relative; cursor: pointer; }
+.bf-add input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.bf-add:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+#bf-view { width: auto; max-width: 94vw; padding: 12px; }
+#bf-view .row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+#bf-view .bf-name { flex: 1; }
+#bf-view img { display: block; max-width: 90vw; max-height: 76vh; margin: 0 auto; }
