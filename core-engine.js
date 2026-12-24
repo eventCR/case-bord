@@ -27,8 +27,8 @@
   /** 工程の状態 */
   const STATUS = {
     done: "完了",
-    review: "確認中",
-    doing: "制作中",
+    review: "戻し待ち",
+    doing: "進行中",
     todo: "未着手",
     na: "対象外"
   };
@@ -128,7 +128,7 @@
   }
   /** 保存する形にする（1人なら以前と同じ書き方） */
   function packBall(ids) { return ids.length > 1 ? ids.slice() : ids[0] || null; }
-  /** 決めていなければ「確認中ならクライアント」 */
+  /** 決めていなければ「戻し待ちならクライアント」 */
   function resolveBalls(item, people) {
     if (item.ball !== undefined) return ballsOf(item);
     const cur = currentStage(item);

@@ -115,7 +115,7 @@
     (r.items || []).forEach(function (it) { raw.items[it.id] = it; });
     raw.rows = {};
     (r.rows || []).forEach(function (x) { raw.rows[x.id] = x; });
-    state.fill = r.canFill === true;
+    state.fill = r.canFill === true && r.canLink === true;
     state.rows = Array.isArray(r.rows);            // 備品・当日の画面が使えるか。false は、Code.gs が古い
     state.perms = { isOwner: r.me.role === "admin", isAdmin: r.me.role === "admin", canWrite: r.me.role !== "viewer" };
     state.me = { id: r.me.id, name: r.me.name, role: r.me.role, scope: r.me.scope, person: r.myPerson || null, projects: r.me.projects || [] };

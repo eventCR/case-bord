@@ -116,12 +116,15 @@
     if (s === "done") { const l = areaOf(it).doneLabels[i]; if (l) return l; }
     return E.STATUS[s];
   };
+  /** 工程の並び。編集できる人には、状態をその場で選べるプルダウンにする（中止・廃止の項目は、見るだけ） */
   function pipe(it) {
-    const stages = areaOf(it).stages;
+    const stages = areaOf(it).stages, pick = canWrite() && !it.cancelled;
     return '<div class="pipe" style="grid-template-columns:repeat(' + stages.length + ',1fr)">' + stages.map(function (k, i) {
       const s = it.stages[i];
       const cls = (it.cur === i ? "cur" : "") + (s === "done" || s === "na" ? " fin" : "");
-      return '<div class="' + cls + '"><span class="k">' + esc(k) + '</span><span class="st ' + s + '">' + esc(stLabel(it, i, s)) + "</span></div>";
+      return '<div class="' + cls + '"><span class="k">' + esc(k) + '</span>' + (pick
+        ? '<select class="st ' + s + '" data-stage="' + i + '" data-id="' + esc(it.id) + '" aria-label="' + esc(it.name + "：" + k) + 'の状態">' + ["todo", "doing", "review", "done", "na"].map(function (x) { return '<option value="' + x + '"' + (x === s ? " selected" : "") + ">" + esc(stLabel(it, i, x)) + "</option>"; }).join("") + "</select>"
+        : '<span class="st ' + s + '">' + esc(stLabel(it, i, s)) + "</span>") + "</div>";
     }).join("") + "</div>";
   }
   function progressBar(it) {
@@ -224,7 +227,8 @@
       }).join("") + "</div>" : "") + "</section>";
     }).join("");
     $("f-count").textContent = list.length + " / " + all.length + " 件";
-    return (ui.area === "all" || ui.area === "seisaku" ? mats : "") + foldControls() + (body || '<p class="empty">条件に合うものはありません</p>');
+    const more = canWrite() && store.state.me.scope !== "assigned" ? '<div class="row"><button type="button" class="btn ghost small" data-action="tpl-add">＋ ひな形から項目を足す</button></div>' : "";
+    return (ui.area === "all" || ui.area === "seisaku" ? mats : "") + more + foldControls() + (body || '<p class="empty">条件に合うものはありません</p>');
   }
 
   /* ---------- 画面2: いまのボール ---------- */
@@ -534,7 +538,7 @@
     box.querySelector(".menu-list").innerHTML = list.filter(function (p) { return !p.archived; }).map(function (p) {
       const on = p.id === sp.project;
       return '<button type="button" role="menuitem" data-action="project-open" data-id="' + esc(p.id) + '"' + (on ? ' aria-current="true"' : "") + ">" + (on ? "✓ " : "") + esc(p.name) + "</button>";
-    }).join("") + (isAdmin() ? '<hr><button type="button" role="menuitem" data-action="project-new">＋ 新しい案件を作る</button><button type="button" role="menuitem" data-action="projects">案件の管理</button>' : "");
+    }).join("") + (isAdmin() || list.length ? "" : '<p class="note" style="margin:0;padding:8px 12px">入れる案件がありません</p>') + (isAdmin() ? '<hr><button type="button" role="menuitem" data-action="project-new">＋ 新しい案件を作る</button><button type="button" role="menuitem" data-action="projects">案件の管理</button>' : "");
   }
   /** 案件を切り替える（読み込み中の表示にしてから、読み直す） */
   async function switchTo(id) {
@@ -626,6 +630,12 @@
     state.demo = !!opts.demo;
     if (ui.area !== "all" && !BASE.meta.areas.some(function (a) { return a.id === ui.area; })) ui.area = "all";
     renderChrome();
+    if (picking && picking.isConnected && document.activeElement === picking) { late = true; return; }          // 状態を選んでいる間は、描き直さない（開いたプルダウンが閉じてしまうため）
+    redraw();
+  }
+  let picking = null, late = false;
+  function redraw() {
+    late = false;
     render();
     if ($("dlg").open && viewing && BASE.items.some(function (i) { return i.id === viewing; })) openItem(viewing);
   }
@@ -649,7 +659,9 @@
     document.querySelectorAll(".menu .menu-list").forEach(function (l) { if (!l.parentElement.contains(t)) l.hidden = true; });
     if (act) {
       const a = act.dataset.action;
-      if (a === "export-toggle" || a === "proj-toggle") { const l = act.parentElement.querySelector(".menu-list"); l.hidden = !l.hidden; act.setAttribute("aria-expanded", String(!l.hidden)); return; }
+      if (a === "export-toggle" || a === "proj-toggle") { const l = act.parentElement.querySelector(".menu-list"); l.hidden = !l.hidden; act.setAttribute("aria-expanded", String(!l.hidden));
+        l.style.transform = ""; const q = l.getBoundingClientRect(), dx = q.left < 8 ? 8 - q.left : Math.min(0, document.documentElement.clientWidth - 8 - q.right); // 画面の外にはみ出したら、中に戻す
+        if (!l.hidden && dx) l.style.transform = "translateX(" + dx + "px)"; return; }
       if (a === "project-open") { document.querySelectorAll(".menu .menu-list").forEach(function (l) { l.hidden = true; }); switchTo(act.dataset.id); return; }
       if (/^export-/.test(a)) { mainMenu().hidden = true; runExport(a.slice(7)); return; }
       if (a === "logout") { store.logout(); return; }
@@ -662,8 +674,18 @@
     if (open) openItem(open.dataset.open);
   });
 
+  const isStage = function (t) { return !!(t && t.matches && t.matches("select[data-stage]")); };
+  ["pointerdown", "keydown"].forEach(function (n) { document.addEventListener(n, function (e) { if (isStage(e.target) && e.key !== "Tab") picking = e.target; }); });
+  document.addEventListener("focusout", function (e) { if (picking === e.target) { picking = null; if (late) setTimeout(function () { if (late && !picking) redraw(); }, 300); } });
   document.addEventListener("change", function (e) {
     const t = e.target;
+    if (isStage(t)) {
+      const q = 'select[data-stage="' + t.dataset.stage + '"][data-id="' + t.dataset.id + '"]', box = t.closest("#dlg") ? $("dlg") : $("main");
+      picking = null;
+      Editor.setStage(t.dataset.id, Number(t.dataset.stage), t.value);
+      const n = box.querySelector(q); if (n) n.focus({ preventScroll: true });   // 描き直したあとも、同じ場所から続けられるように
+      return;
+    }
     if (Editor.onChange(e)) return;
     const map = { "f-cat": "cat", "f-person": "person", "f-title": "title" };
     if (t.id === "f-sort") { ui.sort[ui.tab] = t.value; render(); return; }

@@ -72,7 +72,7 @@
   function ballPick(o) {
     const P = ctx.P, chip = function (v, on, inner) { return '<label class="bchip"><input type="checkbox" value="' + esc(v) + '"' + (on ? " checked" : "") + ">" + inner + "</label>"; };
     return '<fieldset class="ballpick"' + (o.id ? ' id="' + esc(o.id) + '"' : "") + (o.item ? ' data-ballitem="' + esc(o.item) + '"' : "") + "><legend>ボールの持ち主（何人でも選べます）</legend>"
-      + (o.auto === undefined ? "" : chip("__auto", o.auto, "自動（確認中ならクライアント）"))
+      + (o.auto === undefined ? "" : chip("__auto", o.auto, "自動（戻し待ちならクライアント）"))
       + Object.keys(P).map(function (k) { return chip(k, o.sel.indexOf(k) >= 0, '<i class="dot" style="--c:' + esc(P[k].color) + '"></i>' + esc(P[k].name)); }).join("")
       + (Object.keys(P).length ? "" : '<span class="note">メンバーがまだいません</span>') + "</fieldset>" + (o.note ? '<p class="note" style="margin:0">' + esc(o.note) + "</p>" : "");
   }
@@ -195,7 +195,7 @@
     const it = ex || { area: area.id, stages: [], tasks: [] };
     const cats = Array.from(new Set(B.items.map(function (i) { return i.cat; }).filter(Boolean)));
     const cost = Rows.costsOf(it);
-    const html =
+    const html = (ex || ctx.store.state.me.scope === "assigned" ? "" : '<div class="row" style="margin-top:0"><button type="button" class="btn ghost small" data-action="tpl-add">ひな形から選んで足す</button></div>') +
       '<label class="field">名前<input id="ie-name" value="' + esc(it.name || "") + '"></label>'
       + '<div class="grid2"><label class="field">領域<select id="ie-area" ' + (ex ? "disabled" : "") + ">" + opt(B.meta.areas.map(function (a) { return [a.id, a.name]; }), area.id) + "</select></label>"
       + '<label class="field">種類（例：備品・台本）<input id="ie-cat" list="ie-cats" value="' + esc(it.cat || "") + '"><datalist id="ie-cats">' + cats.map(function (c) { return '<option value="' + esc(c) + '">'; }).join("") + "</datalist></label>"
@@ -306,6 +306,19 @@
     c.tasks.forEach(function (t) { if (t.id === taskId) t.status = status; });
     try { await ctx.store.setItem(c); } catch (e) { failToast(e); ctx.render(); }
   }
+  /** 一覧のカードから、工程の状態を変える */
+  async function setStage(itemId, i, status) {
+    if (!guard(false)) { ctx.render(); return; }
+    const E = ctx.E, it = ctx.BASE.items.find(function (x) { return x.id === itemId; });
+    if (!it || !E.STATUS[status]) return;
+    const c = clone(it), area = ctx.BASE.meta.areas.find(function (a) { return a.id === it.area; }) || { stages: [], doneLabels: {} };
+    while (c.stages.length <= i) c.stages.push("todo");
+    c.stages[i] = status;
+    const all = c.stages.every(function (s) { return s === "done" || s === "na"; });
+    const label = (status === "done" && (area.doneLabels || {})[i]) || E.STATUS[status];
+    try { await ctx.store.setItem(c); ctx.toast("「" + it.name + "」の" + (area.stages[i] || "工程") + "を「" + label + "」にしました" + (all ? "。すべての工程が終わりました" : "")); }
+    catch (e) { failToast(e); ctx.render(); }
+  }
   /** balls は持ち主の ID の配列。空なら未設定 */
   async function setBall(itemId, balls) {
     if (!guard(false)) { ctx.render(); return; }
@@ -374,13 +387,13 @@
     if (p && p.login && !choices.some(function (c) { return c[0] === p.login; })) choices.push([p.login, p.login]);
     const html =
       (ctx.store.listUsers ? '<label class="field">アカウント（ボードに入る人は、ここから選ぶ）<select id="pe-login">' + opt(choices, p && p.login ? p.login : "") + "</select></label>"
-        + '<p class="note" style="margin:0">アカウントは、「アクセス」で作ります。選ぶと、その人が開いたとき「あなたの担当」が出ます。「担当分のみ」のアカウントは、ここで結びつけた案件の担当だけ見えます。</p>' : "")
+        + '<p class="note" style="margin:0">アカウントは、「アクセス」で作ります。選ぶと、その人はこの案件を開けるようになり、「あなたの担当」が出ます。「担当分のみ」のアカウントは、ここで結びつけた案件の担当だけ見えます。</p>' : "")
       + '<div class="grid2"><label class="field">名前<input id="pe-name" value="' + esc(p ? p.name : "") + '"></label>'
       + '<label class="field">役職（デザイナー、営業など）<input id="pe-title" value="' + esc(p ? p.title : "") + '"></label></div>'
       + '<div class="grid2"><label class="field">所属<select id="pe-org">' + opt([["自社", "自社"], ["外部", "外部（取引先・施工会社など）"]], p ? p.org : "自社") + "</select></label>"
       + '<label class="field">色<input id="pe-color" type="color" value="' + esc(p ? p.color : "#2f7f79") + '"></label></div>'
       + '<label class="field">想定の権限（表示用）<select id="pe-perm">' + opt(Object.keys(E.PERMS).map(function (k) { return [k, E.PERMS[k]]; }), p ? p.perm : "editor") + "</select></label>"
-      + '<label class="check"><input id="pe-client" type="checkbox" ' + (p && p.client ? "checked" : "") + '> クライアント（工程が「確認中」のとき、ボールをこの人に自動で渡す）</label>'
+      + '<label class="check"><input id="pe-client" type="checkbox" ' + (p && p.client ? "checked" : "") + '> クライアント（工程が「戻し待ち」のとき、ボールをこの人に自動で渡す）</label>'
       + '<label class="field">メールアドレス（期限メールの宛先）<input id="pe-email" type="email" autocomplete="off" value="' + esc(p && p.email ? p.email : "") + '" placeholder="name@example.com"></label>'
       + '<p class="note" style="margin:0">入れると、期限超過・間近のタスクがある日の朝に、メールが届きます（複数の案件に出ている人にも、1通にまとめて届きます）。</p>'
       + '<label class="check"><input id="pe-nomail" type="checkbox" ' + (p && p.noMail ? "checked" : "") + '> この人には期限メールを送らない</label>'
@@ -537,12 +550,12 @@
     const plist = ctx.store.state.projects || [];
     const pname = function (id) { const p = plist.find(function (x) { return x.id === id; }); return p ? p.name : "（削除済み）"; };
     const rows = userCache.map(function (u) {
-      const pj = u.role === "admin" ? "すべて" : (u.projects.length ? u.projects.map(pname).join("、") : "なし");
-      return "<tr><td>" + esc(u.login) + "</td><td>" + esc(u.name) + "</td><td>" + esc(ROLE_LABEL[u.role] || u.role) + "</td><td>" + esc(SCOPE_LABEL[u.scope] || u.scope) + "</td><td>" + esc(pj)
+      const pj = u.role === "admin" ? "すべて" : (u.projects.length ? u.projects.map(pname).join("、") : "");
+      return "<tr><td>" + esc(u.login) + "</td><td>" + esc(u.name) + "</td><td>" + esc(ROLE_LABEL[u.role] || u.role) + "</td><td>" + esc(SCOPE_LABEL[u.scope] || u.scope) + "</td><td>" + (pj ? esc(pj) : '<b class="err">なし（何も開けません）</b>')
         + "</td><td>" + (u.active ? "有効" : "停止中") + "</td><td>" + esc(u.note) + '</td><td><button type="button" class="btn ghost small" data-action="user-edit" data-login="' + esc(u.login) + '">変更</button> <button type="button" class="btn ghost small danger" data-action="user-delete" data-login="' + esc(u.login) + '">削除</button></td></tr>';
     }).join("");
     const edit = !!prefill;
-    const u = prefill || { role: "editor", scope: "all", active: true, projects: [] };
+    const u = prefill || { role: "editor", scope: "all", active: true, projects: ctx.store.state.project ? [ctx.store.state.project] : [] }; // 新しい人は、いま開いている案件に入れておく
     const checks = plist.map(function (p) {
       return '<label class="check"><input type="checkbox" class="us-proj" value="' + esc(p.id) + '" ' + ((u.projects || []).indexOf(p.id) >= 0 ? "checked" : "") + "> " + esc(p.name) + (p.archived ? "（アーカイブ済み）" : "") + "</label>";
     }).join("");
@@ -578,6 +591,7 @@
     if (pw && pw.length < 8) return err("us-err", "パスワードは8文字以上にしてください");
     const projects = Array.prototype.map.call(document.querySelectorAll(".us-proj:checked"), function (c) { return c.value; });
     const user = { login: login, name: $("us-name").value.trim() || login, role: $("us-role").value, scope: $("us-scope").value, projects: projects, active: $("us-active").checked, note: $("us-note").value.trim() };
+    if (user.role !== "admin" && !projects.length && document.querySelector(".us-proj") && !window.confirm("「入れる案件」が選ばれていません。このままだと、ログインしても案件が1つも出ません。このまま保存しますか？")) return;
     if (pw) user.password = pw;
     // パスワードを決めたときだけ、本人に伝えるために画面を残す
     const notice = "ID <b>" + esc(login) + "</b>、パスワード <b>" + esc(pw) + "</b> を本人に伝えてください。この画面を閉じると、パスワードは見られなくなります。";
@@ -683,7 +697,7 @@
 
   /* ---------- 最初の画面（案件がまだ無いとき） ---------- */
   function emptyState() {
-    if (!ctx.isAdmin()) return '<div class="panel empty-state" id="start-panel"><h2>入れる案件がありません</h2><p class="note">管理者に、案件への参加を頼んでください。参加できると、ここに表示されます。</p></div>';
+    if (!ctx.isAdmin()) return '<div class="panel empty-state" id="start-panel"><h2>入れる案件がありません</h2><p class="note">ログインはできています。管理者に、下の ID を伝えて、「アクセス」の「入れる案件」に加えてもらってください。加わると、少し待つとここに出ます。</p><p>あなたの ID：<b>' + esc(ctx.store.state.me.id) + "</b></p></div>";
     return '<div class="panel empty-state" id="start-panel"><h2>最初の案件を作る</h2>'
       + '<p>案件の名前を入れてください。あとから、いくつでも追加できます（上のメニュー）。</p>'
       + '<div class="row"><button type="button" class="btn" data-action="project-new">ひな形から案件を作る</button></div><p class="note">または、空の案件から始めます。</p>'
@@ -725,6 +739,8 @@
       "item-edit": function () { openItemEditor(d.id); },
       "item-save": function () { saveItemFromForm(d.id, d.nid); },
       "item-delete": function () { deleteItem(d.id); },
+      "tpl-add": function () { window.BoardTemplate.openAdd(); },
+      "tpl-add-save": function () { window.BoardTemplate.saveAdd(); },
       "rounds-fill": fillRounds,
       "place-add": function () { addPlace(d.box, el); },
       "vendor-copy": function () { $("ie-vendor").value = d.v; dirty = true; el.closest("p").remove(); },
@@ -770,14 +786,14 @@
   }
 
   // 保存していない入力があるときは、閉じる前に確かめる（Esc キーも同じ）
-  $("dlg").addEventListener("input", function () { dirty = true; });
+  $("dlg").addEventListener("input", function (e) { if (!e.target.dataset.stage) dirty = true; });
   $("dlg").addEventListener("keydown", function (e) { const b = e.key === "Enter" && !e.isComposing && e.target.closest(".padd"); if (b) { e.preventDefault(); b.querySelector("button").click(); } });
   $("dlg").addEventListener("cancel", function (e) { if (e.target === $("dlg") && !mayClose()) e.preventDefault(); });
 
   window.BoardEditor = {
     ui: { openDialog: openDialog, closeDialog: closeDialog, err: err, guard: guard, opt: opt, ballPick: ballPick, pickedBalls: pickedBalls, foot: foot, submit: submit, areaPick: areaPick, areaChoices: areaChoices, pickedAreas: pickedAreas }, // minutes.js が使う
     init: init, handle: handle, onChange: onChange, onInput: onInput,
-    setTaskStatus: setTaskStatus, setBall: setBall, ballPick: ballPick, emptyState: emptyState,
+    setTaskStatus: setTaskStatus, setStage: setStage, setBall: setBall, ballPick: ballPick, emptyState: emptyState,
     openItemEditor: openItemEditor, openPersonEditor: openPersonEditor, openDigest: openDigest
   };
 })();
