@@ -209,7 +209,16 @@
     return r.id;
   }
   const updateProject = function (id, patch) { return write(function () { return api("updateProject", Object.assign({ id: id }, patch)); }).then(reload); };
-  const deleteProject = function (id) { return write(function () { return api("deleteProject", { id: id }); }).then(function () { if (state.project === id) state.project = null; return reload(); }); };
+  const deleteProject = function (id) {
+    return write(async function () {
+      try { return await api("deleteProject", { id: id }); }
+      catch (e) {                                       // 時間がかかって返事が切れただけのことがあるので、消えたかどうかを確かめる
+        if (e.code !== "network") throw e;
+        const r = await api("load", { project: null });
+        if ((r.projects || []).some(function (p) { return p.id === id; })) throw new Error("まだ消えていません。少し待ってから、もう一度「削除」を押してください");
+      }
+    }).then(function () { if (state.project === id) state.project = null; return reload(); });
+  };
 
   /** サンプルの案件を新しく作って、中身を入れる */
   async function seed(demo, onProgress) {

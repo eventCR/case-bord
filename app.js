@@ -575,9 +575,12 @@
     if (state.status === "offline") msgs.push("サーバーに繋がっていません。表示が最新でない可能性があります。");
     if (state.status === "slow" && state.loaded) msgs.push("共有データの更新に時間がかかっています。表示が最新でない可能性があります。");
     if (state.loaded && !state.empty && BASE.meta.updated) { const age = today - E.dayNumber(BASE.meta.updated); if (age >= 14) msgs.push("設定の最終更新は " + age + " 日前です。"); }
-    if (state.loaded && !state.empty) { const errs = E.validate(BASE); if (errs.length) msgs.push("データに問題があります：" + errs.slice(0, 3).join(" / ")); }
+    if (state.loaded && !state.empty) { const errs = E.validate(BASE).filter(function (x) { return !/people にいません/.test(x); }); if (errs.length) msgs.push("データに問題があります：" + errs.slice(0, 3).join(" / ")); }
+    const lost = state.loaded && !state.empty ? Editor.lostPeople() : [];
+    if (lost.length) msgs.push("担当やボールの人が「メンバー・役職」にいない項目が、" + new Set([].concat.apply([], lost.map(function (l) { return l.items; }))).size + " 件あります。いまは「未設定」として表示しています。");
     $("banner").hidden = !msgs.length;
     $("banner").textContent = msgs.join(" ");
+    if (lost.length && canWrite()) $("banner").insertAdjacentHTML("beforeend", ' <button type="button" class="btn ghost small" data-action="lost-open">担当を選び直す</button>');
     fillFilters();
   }
 

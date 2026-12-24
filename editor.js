@@ -306,6 +306,41 @@
     c.tasks.forEach(function (t) { if (t.id === taskId) t.status = status; });
     try { await ctx.store.setItem(c); } catch (e) { failToast(e); ctx.render(); }
   }
+  /* ---------- メンバーにいない人を指している項目を直す ---------- */
+  /** [{ id, items: [項目ID], balls, tasks }] */
+  function lostPeople() {
+    const m = {}, at = function (k) { return m[k] || (m[k] = { id: k, items: [], balls: 0, tasks: 0 }); };
+    const add = function (k, it, w) { if (!k || ctx.P[k]) return; const l = at(k); l[w]++; if (l.items.indexOf(it.id) < 0) l.items.push(it.id); };
+    ctx.BASE.items.forEach(function (it) {
+      ctx.E.ballsOf(it).forEach(function (b) { add(b, it, "balls"); });
+      (it.tasks || []).forEach(function (t) { add(t.assignee, it, "tasks"); });
+    });
+    return Object.keys(m).map(function (k) { return m[k]; });
+  }
+  function openLost() {
+    if (!guard(false)) return;
+    const l = lostPeople(), P = ctx.P;
+    if (!l.length) { ctx.toast("直すところはありません"); return; }
+    const name = function (id) { return ctx.BASE.items.find(function (i) { return i.id === id; }).name; };
+    openDialog("担当を選び直す",
+      '<p style="margin:0">「メンバー・役職」にいない人が、担当やボールの持ち主になっています。代わりの人を選んでください。</p>'
+      + (Object.keys(P).length ? "" : '<p class="nextbox">この案件には、メンバーが1人もいません。案件を消すつもりだったときは、「案件の管理」でもう一度「削除」を押してください。続けて使うときは、先に「メンバー・役職」で人を追加してください。</p>')
+      + l.map(function (x, i) { return '<label class="field">いなくなった人' + (l.length > 1 ? " " + (i + 1) : "") + "（ボール " + x.balls + " 件・タスク " + x.tasks + ' 件）<select data-lost="' + esc(x.id) + '">' + opt([["", "未設定にする"]].concat(Object.keys(P).map(function (k) { return [k, P[k].name]; })), "") + '</select><span class="note">' + esc(x.items.slice(0, 4).map(name).join("、")) + (x.items.length > 4 ? " など" : "") + "</span></label>"; }).join("")
+      + foot("ls-err", '<button type="button" class="btn" data-action="lost-save">保存</button><button type="button" class="btn ghost" data-action="close-dialog">キャンセル</button>', true));
+  }
+  async function saveLost() {
+    if (!guard(false)) return;
+    const to = {}, E = ctx.E;
+    document.querySelectorAll("[data-lost]").forEach(function (s) { to[s.dataset.lost] = s.value || null; });
+    const sw = function (k) { return Object.prototype.hasOwnProperty.call(to, k) ? to[k] : k; };
+    const list = ctx.BASE.items.filter(function (it) { return E.ballsOf(it).concat((it.tasks || []).map(function (t) { return t.assignee; })).some(function (k) { return sw(k) !== k; }); }).map(function (it) {
+      const c = clone(it), b = E.ballsOf(it);
+      if (b.length) c.ball = E.packBall(b.map(sw).filter(function (k, i, a) { return k && a.indexOf(k) === i; }));
+      (c.tasks || []).forEach(function (t) { t.assignee = sw(t.assignee); });
+      return c;
+    });
+    await submit("ls-err", list.length + " 件の項目を直しました", function () { return ctx.store.saveItems(list); });
+  }
   /** 一覧のカードから、工程の状態を変える */
   async function setStage(itemId, i, status) {
     if (!guard(false)) { ctx.render(); return; }
@@ -774,6 +809,8 @@
       "project-new": function () { window.BoardTemplate.open(); },
       "project-create": function () { window.BoardTemplate.create(); },
       "projects": openProjects,
+      "lost-open": openLost,
+      "lost-save": saveLost,
       "project-rename": function () { renameProject(d.id); },
       "project-archive": function () { archiveProject(d.id, d.to); },
       "project-delete": function () { removeProject(d.id); },
@@ -793,7 +830,7 @@
   window.BoardEditor = {
     ui: { openDialog: openDialog, closeDialog: closeDialog, err: err, guard: guard, opt: opt, ballPick: ballPick, pickedBalls: pickedBalls, foot: foot, submit: submit, areaPick: areaPick, areaChoices: areaChoices, pickedAreas: pickedAreas }, // minutes.js が使う
     init: init, handle: handle, onChange: onChange, onInput: onInput,
-    setTaskStatus: setTaskStatus, setStage: setStage, setBall: setBall, ballPick: ballPick, emptyState: emptyState,
+    setTaskStatus: setTaskStatus, setStage: setStage, lostPeople: lostPeople, setBall: setBall, ballPick: ballPick, emptyState: emptyState,
     openItemEditor: openItemEditor, openPersonEditor: openPersonEditor, openDigest: openDigest
   };
 })();
